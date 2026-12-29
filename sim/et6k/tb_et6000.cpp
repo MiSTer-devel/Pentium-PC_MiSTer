@@ -122,7 +122,7 @@ static Frame capture_vga_frame(Vtb_et6000_wrap* top) {
     int vs_edges = 0;
     int idle_without_de = 0;
     prev_vs = (top->vga_vs != 0);
-    for (int guard = 0; guard < 5000000 && vs_edges < 3; ++guard) {
+    for (int guard = 0; guard < 10000000 && vs_edges < 3; ++guard) {
         step_cpu_and_video_idle();
         if (top->ce_pixel) {
             if (top->vga_de) idle_without_de = 0;
@@ -412,6 +412,80 @@ static bool verify_milestone(Vtb_et6000_wrap* top, uint8_t mid) {
             break;
         }
 
+        case 9: {
+            // Milestone 9: 800x600x16 (5:6:5) BAR0+0xFFFFxx ACL MMIO alias, MSB-first VRAM & MMU2
+            // Mix expansion, Y-major/X-major dual-edge Trapezoids, and horizontal StretchBlt.
+            if (f.width != 800 || f.height != 600) {
+                fprintf(stderr, "  [FAIL] Milestone 9 geometry %dx%d != 800x600\n", f.width, f.height);
+                ok = false;
+            }
+            const Rgb c_bg      = rgb565_to_888(0x2104);
+            const Rgb c_white   = rgb565_to_888(0xFFFF);
+            const Rgb c_blue    = rgb565_to_888(0x001F);
+            const Rgb c_yellow  = rgb565_to_888(0xFFE0);
+            const Rgb c_red     = rgb565_to_888(0xF800);
+            const Rgb c_green   = rgb565_to_888(0x07E0);
+            const Rgb c_cyan    = rgb565_to_888(0x07FF);
+            const Rgb c_magenta = rgb565_to_888(0xF81F);
+            const Rgb c_orange  = rgb565_to_888(0xFD20);
+
+            // 10C. MIX_CTRL=0xB2 MSB-first VRAM Mix-Map @ (20,20), byte 0xC2 (1100_0010b)
+            ok &= expect_rgb("ACL_B2_MSB_b7",   f,  20,  25, c_white);
+            ok &= expect_rgb("ACL_B2_MSB_b6",   f,  21,  25, c_white);
+            ok &= expect_rgb("ACL_B2_MSB_b5",   f,  22,  25, c_blue);
+            ok &= expect_rgb("ACL_B2_MSB_b2",   f,  25,  25, c_blue);
+            ok &= expect_rgb("ACL_B2_MSB_b1",   f,  26,  25, c_white);
+            ok &= expect_rgb("ACL_B2_MSB_b0",   f,  27,  25, c_blue);
+
+            // 10D. Linear BAR0+0x200000 MMU2 stream MIX_CTRL=0x82 MSB-first @ (60,20), byte 0xA8 (1010_1000b)
+            ok &= expect_rgb("ACL_82_MMU2_b7",  f,  60,  25, c_yellow);
+            ok &= expect_rgb("ACL_82_MMU2_b6",  f,  61,  25, c_red);
+            ok &= expect_rgb("ACL_82_MMU2_b5",  f,  62,  25, c_yellow);
+            ok &= expect_rgb("ACL_82_MMU2_b4",  f,  63,  25, c_red);
+            ok &= expect_rgb("ACL_82_MMU2_b3",  f,  64,  25, c_yellow);
+            ok &= expect_rgb("ACL_82_MMU2_b2",  f,  65,  25, c_red);
+            ok &= expect_rgb("ACL_82_MMU2_b0",  f,  67,  25, c_red);
+
+            // 10E-1. Y-major triangle from 0-width apex (160,21) with unaligned 8x8 pattern wrap
+            ok &= expect_rgb("Trap_Y_Apex0",    f, 160,  21, c_bg);
+            ok &= expect_rgb("Trap_Y_r24_OutL", f, 156,  24, c_bg);
+            ok &= expect_rgb("Trap_Y_r24_Mag",  f, 158,  24, c_magenta);
+            ok &= expect_rgb("Trap_Y_r24_Cyan", f, 161,  24, c_cyan);
+            ok &= expect_rgb("Trap_Y_r24_OutR", f, 163,  24, c_bg);
+            ok &= expect_rgb("Trap_Y_r45_OutL", f, 135,  45, c_bg);
+            ok &= expect_rgb("Trap_Y_r45_Grn",  f, 138,  45, c_green);
+            ok &= expect_rgb("Trap_Y_r45_Wht0", f, 141,  45, c_white);
+            ok &= expect_rgb("Trap_Y_r45_Wht1", f, 183,  45, c_white);
+            ok &= expect_rgb("Trap_Y_r45_OutR", f, 184,  45, c_bg);
+
+            // 10E-2. X-major shallow solid trapezoid: top (260..279, 20), bottom (212..311, 36)
+            ok &= expect_rgb("Trap_X_TopOutL",  f, 259,  20, c_bg);
+            ok &= expect_rgb("Trap_X_TopInL",   f, 260,  20, c_orange);
+            ok &= expect_rgb("Trap_X_TopInR",   f, 279,  20, c_orange);
+            ok &= expect_rgb("Trap_X_TopOutR",  f, 280,  20, c_bg);
+            ok &= expect_rgb("Trap_X_BotOutL",  f, 211,  36, c_bg);
+            ok &= expect_rgb("Trap_X_BotInL",   f, 212,  36, c_orange);
+            ok &= expect_rgb("Trap_X_BotInR",   f, 311,  36, c_orange);
+            ok &= expect_rgb("Trap_X_BotOutR",  f, 312,  36, c_bg);
+
+            // 10F-1. StretchBlt 3x magnify (4 -> 12 px) @ (360..371, 24)
+            ok &= expect_rgb("Stretch_Mag_R0",  f, 360,  24, c_red);
+            ok &= expect_rgb("Stretch_Mag_R2",  f, 362,  24, c_red);
+            ok &= expect_rgb("Stretch_Mag_G0",  f, 363,  24, c_green);
+            ok &= expect_rgb("Stretch_Mag_G2",  f, 365,  24, c_green);
+            ok &= expect_rgb("Stretch_Mag_B0",  f, 366,  24, c_blue);
+            ok &= expect_rgb("Stretch_Mag_B2",  f, 368,  24, c_blue);
+            ok &= expect_rgb("Stretch_Mag_Y0",  f, 369,  24, c_yellow);
+            ok &= expect_rgb("Stretch_Mag_Y2",  f, 371,  24, c_yellow);
+            ok &= expect_rgb("Stretch_Mag_Out", f, 372,  24, c_bg);
+
+            // 10F-2. StretchBlt 4:1 shrink (8 -> 2 px) @ (360..361, 40)
+            ok &= expect_rgb("Stretch_Shr_0",   f, 360,  40, c_red);
+            ok &= expect_rgb("Stretch_Shr_1",   f, 361,  40, c_yellow);
+            ok &= expect_rgb("Stretch_Shr_Out", f, 362,  40, c_bg);
+            break;
+        }
+
         default:
             fprintf(stderr, "  [FAIL] Unexpected milestone ID %u\n", mid);
             ok = false;
@@ -488,7 +562,7 @@ int main(int argc, char** argv) {
     bool     any_fail   = false;
     bool     frame_fail = false;
 
-    const uint64_t MAX_CPU_CYCLES = 160000000ULL;
+    const uint64_t MAX_CPU_CYCLES = 220000000ULL;
     uint64_t cyc = 0;
 
     for (cyc = 0; cyc < MAX_CPU_CYCLES && !all_done && !any_fail && !Verilated::gotFinish(); ++cyc) {
@@ -573,13 +647,13 @@ int main(int argc, char** argv) {
 
     delete top;
 
-    if (any_fail || frame_fail || passed_cnt != 9) {
-        fprintf(stderr, "[TB] SUITE FAILED (passed=%u/9)\n", passed_cnt);
+    if (any_fail || frame_fail || passed_cnt != 10) {
+        fprintf(stderr, "[TB] SUITE FAILED (passed=%u/10)\n", passed_cnt);
         return 1;
     }
 
     printf("\n[TB] ==================================================================\n");
-    printf("[TB] ALL 9/9 TESTS & 8/8 GOLDEN VGA/SVGA/VBE2/ACL/SPRITE FRAMES PASSED!\n");
+    printf("[TB] ALL 10/10 TESTS & 9/9 GOLDEN VGA/SVGA/VBE2/ACL/SPRITE FRAMES PASSED!\n");
     printf("[TB] Total CPU cycles = %llu\n", (unsigned long long)cyc);
     printf("[TB] ==================================================================\n");
     return 0;
