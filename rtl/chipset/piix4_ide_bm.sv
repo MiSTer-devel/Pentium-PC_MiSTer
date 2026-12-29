@@ -215,19 +215,15 @@ module piix4_ide_bm
         end
     end
 
-    // 32x32 dual-channel swap context RAM (16 words/channel, single-port write-through)
-    (* ramstyle = "M10K" *) logic [31:0] ctx_ram [0:31];
+    // 32x32 dual-channel swap context RAM (16 words/channel, pure single-port M10K)
+    (* ramstyle = "M10K, no_rw_check" *) logic [31:0] ctx_ram [0:31];
     logic [4:0]  ctx_addr;
     logic        ctx_we;
     logic [31:0] ctx_wdata, ctx_rdata_q;
 
     always_ff @(posedge clk_cpu) begin
-        if (ctx_we) begin
-            ctx_ram[ctx_addr] <= ctx_wdata;
-            ctx_rdata_q       <= ctx_wdata;
-        end else begin
-            ctx_rdata_q <= ctx_ram[ctx_addr];
-        end
+        if (ctx_we) ctx_ram[ctx_addr] <= ctx_wdata;
+        ctx_rdata_q <= ctx_ram[ctx_addr];
     end
 
     // -------------------------------------------------------------------------
@@ -582,27 +578,17 @@ module piix4_ide_bm
         ctx_addr  = {3'b111, sel_drv_abs};
         ctx_wdata = 32'd0;
 
-        if ((sw_st_q == SW_INIT) && !rst) begin
+        if ((sw_st_q == SW_SAVE) || ((sw_st_q == SW_INIT) && !rst)) begin
             ctx_we   = 1'b1;
-            ctx_addr = {1'b1, sw_idx_q};
+            ctx_addr = {(sw_st_q == SW_INIT) ? 1'b1 : act_ch_q, sw_idx_q};
             case (sw_idx_q)
-                4'd0:    ctx_wdata = 32'hA0EB_1401;
-                4'd1:    ctx_wdata = 32'h0100_0100;
-                4'd2:    ctx_wdata = {8'd63, 8'd63, 16'h0000};
-                4'd3:    ctx_wdata = {8'd1, 8'd1, 8'd16, 8'd16};
-                4'd10:   ctx_wdata = {17'd0, 11'd256, 4'd0};
-                default: ctx_wdata = 32'd0;
-            endcase
-        end else if (sw_st_q == SW_SAVE) begin
-            ctx_we   = 1'b1;
-            ctx_addr = {act_ch_q, sw_idx_q};
-            case (sw_idx_q)
-                4'd0:    ctx_wdata = {drv_head_q, lba2_q, lba1_q, lba0_q};
+                4'd0:    ctx_wdata = {drv_head_q, ((sw_st_q == SW_INIT) ? 16'hEB14 : {lba2_q, lba1_q}), lba0_q};
                 4'd1:    ctx_wdata = {err_reg_q, dev_ctl_q, scnt_q, feat_q};
                 4'd2:    ctx_wdata = {drv_spt_q[1], drv_spt_q[0], lba0_prev_q, scnt_prev_q};
                 4'd3:    ctx_wdata = {drv_multi_q[1], drv_multi_q[0], drv_heads_q[1], drv_heads_q[0]};
                 4'd4:    ctx_wdata = 32'd0;
-                4'd5:    ctx_wdata = {1'b0, bsy_q, drdy_q, dsc_q, drq_q, err_bit_q,
+                4'd5:    ctx_wdata = {1'b0, bsy_q, ((sw_st_q == SW_INIT) ? 2'b00 : {drdy_q, dsc_q}),
+                                      drq_q, err_bit_q,
                                       op_is_dma_q, op_is_wr_q, op_is_atapi_q, prd_eot_q,
                                       prd_loaded_q, bm_is32_q, cmd_pend_q, cmd_byte_q,
                                       fsm_q, hps_sub_q, hps_tgt4_q, op_is_msel_q, 1'b0};
@@ -942,6 +928,7 @@ module piix4_ide_bm
             op_is_dma_q   <= 1'b0;
             op_is_wr_q    <= 1'b0;
             op_is_atapi_q <= 1'b0;
+            cur_lba_q     <= 32'd0;
             rem_blks_q    <= 17'd0;
             hps_sub_q     <= 3'd0;
             hps_tgt4_q    <= 1'b0;
@@ -950,7 +937,11 @@ module piix4_ide_bm
             fill_phase_q  <= 2'd0;
             pio_is32_q    <= 1'b0;
             cmd_pend_q    <= 1'b0;
+            cmd_byte_q    <= 8'd0;
 
+            prd_ptr_q    <= 26'd0;
+            buf_addr_q   <= 27'd0;
+            buf_rem_q    <= 17'd0;
             prd_eot_q    <= 1'b0;
             prd_loaded_q <= 1'b0;
             bm_is32_q    <= 1'b0;

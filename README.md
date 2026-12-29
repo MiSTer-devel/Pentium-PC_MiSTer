@@ -59,6 +59,7 @@ The core includes a Realtek RTL8029AS PCI Ethernet controller (PCI ID 10EC:8029)
   - PCI mode (default, with OSD ISA NE2000 set to Off): Load a Realtek RTL8029 or PCI NE2000 Crynwr packet driver (`PCIPKT 0x60` or `RTSPKT 0x60`, which auto-detects the PCI slot and IRQ) or Realtek's NDIS2/ODI driver (`PCIND.DOS` / `PCIODI.COM`), then run mTCP (`DHCP.EXE`, `HTGET.EXE`, `FTPSRV.EXE`), WatTCP, or Arachne.
   - Legacy ISA mode (for older DOS `NE2000.COM` or IPX drivers expecting port 0x300): Set OSD ISA NE2000 (0x300) to IRQ 10, IRQ 9, or IRQ 3, and pass the matching IRQ and 0x300 base address to the driver (for example, `NE2000 0x60 10 0x300`).
 - Windows 95 setup:
+  - Graphics acceleration: Install the retail Tseng Labs ET6000 Windows 95 display driver for hardware-accelerated 2D GUI rendering (BitBLT, ROP3, monochrome text/icon color expansion, Bresenham line draw, horizontal StretchBlt, trapezoid fills, 8x8 pattern fills, and hardware 64x64 cursor) across 8/16/24/32-bpp SVGA desktops up to 4 MB of video memory.
   - Fresh Windows 95 installs detect the PCI bus and PCI Ethernet Controller automatically; point the driver wizard to the inbox Realtek RTL8029 driver on the Windows 95 CD under `DRIVERS\NETLAN\RTL8029` (`NETRT.INF` / `RTL8029.SYS`).
   - Hard disk images migrated from a non-PCI 486 installation do not enumerate PCI devices until hardware detection runs. Open Control Panel -> Add New Hardware and run automatic detection so Windows 95 installs PCI bus support, protected-mode dual-FIFO IDE controllers (enabling the ATAPI CD-ROM), and the Realtek RTL8029 Ethernet Adapter. Alternatively, set OSD ISA NE2000 (0x300) to IRQ 10 and add Windows 95's built-in Novell/Anthem NE2000 adapter at I/O 0300-031F, IRQ 10.
 
@@ -105,7 +106,7 @@ Sitting directly behind L1 is an on-chip 256 KB 4-way set-associative 64-bit wri
 
 The PCI and ISA motherboard (`rtl/chipset/` and `rtl/isa/`) provides Type-1 PCI configuration, shadow RAM and SMRAM control, PIRQ routing, dual interrupt controllers with edge/level control, system timer, dual DMA controllers, a 256-byte real-time clock and CMOS NVRAM synchronized to MiSTer host time, dual-channel Bus-Master UltraDMA/33 IDE and ATAPI CD-ROM controllers, a Plug-and-Play Super I/O block with dual 1.44 MB floppy drives, PS/2 keyboard and ImPS/2 scroll-wheel mouse controller (with wire-rate inter-byte holdoff for chained DOS INT 09h handlers), COM1 serial, IEEE-1284 LPT1, and dual gameport.
 
-Graphics run on a Tseng Labs ET6000 PCI accelerator (`rtl/video/et6000_*.sv`) backed by 4 MB of dedicated 108 MHz 4-bank interleaved external SDRAM fronted by a 12-M10K multi-bank row cache, write-combining ring, dual-clock scanout FIFO, 135 MHz TrueColor RAMDAC, hardware 64x64 cursor, and 2D BitBLT/ROP3/color-expansion/line engine alongside cycle-accurate IBM VGA planar/Mode-X/split-screen scanout. Audio (`rtl/audio/`) combines Sound Blaster 16 DSP v4.05 PnP (0x220, IRQ 5, DMA 1 and 5), cycle-accurate Yamaha OPL3 FM synthesis (0x388), bidirectional Intelligent and UART-mode MPU-401 MIDI (0x330), and 44.1 kHz stereo Red Book CD-DA mixing resampled cleanly to 48 kHz HDMI and I2S output. Deeper memory maps, bus interfaces, and CPU pipeline details are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/P55C_CPU_ARCHITECTURE.md](docs/P55C_CPU_ARCHITECTURE.md).
+Graphics run on a Tseng Labs ET6000 PCI accelerator (`rtl/video/et6000_*.sv`) backed by 4 MB of dedicated 108 MHz 4-bank interleaved external SDRAM fronted by a 12-M10K multi-bank row cache, write-combining ring, dual-clock scanout FIFO, 135 MHz TrueColor RAMDAC, hardware 64x64 cursor, and 2D accelerator engine (BitBLT, 256-entry ROP3, color-key transparency, VRAM and host-streaming monochrome color expansion, 8x8 pattern wrap, Bresenham line draw, horizontal StretchBlt, and dual-edge trapezoid fill for the Windows 95 accelerated display driver) alongside cycle-accurate IBM VGA planar/Mode-X/split-screen scanout. Audio (`rtl/audio/`) combines Sound Blaster 16 DSP v4.05 PnP (0x220, IRQ 5, DMA 1 and 5), cycle-accurate Yamaha OPL3 FM synthesis (0x388), bidirectional Intelligent and UART-mode MPU-401 MIDI (0x330), and 44.1 kHz stereo Red Book CD-DA mixing resampled cleanly to 48 kHz HDMI and I2S output. Deeper memory maps, bus interfaces, and CPU pipeline details are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/P55C_CPU_ARCHITECTURE.md](docs/P55C_CPU_ARCHITECTURE.md).
 
 ## Accuracy, Tradeoffs, and Limitations
 
@@ -115,32 +116,32 @@ Graphics run on a Tseng Labs ET6000 PCI accelerator (`rtl/video/et6000_*.sv`) ba
 
 ## Cyclone V Fit and 4-Corner Timing
 
-Synthesized and fitted with Quartus Prime 17.0.2 Lite Edition for the DE10-Nano Cyclone V SE (5CSEBA6U23I7, SEED 3, multicorner TimeQuest analysis enabled across Slow/Fast 1100mV -40 C and 100 C, 0 M10K inference drops, Silicon DRC 0 errors).
+Synthesized and fitted with Quartus Prime 17.0.2 Lite Edition for the DE10-Nano Cyclone V SE (5CSEBA6U23I7, SEED 8, multicorner TimeQuest analysis enabled across Slow/Fast 1100mV -40 C and 100 C, 0 M10K inference drops, Silicon DRC 0 errors).
 
 ### Resource Utilization
 
 | Resource | Used | Available | Utilization |
 | --- | ---: | ---: | ---: |
-| Logic Utilization (ALMs) | 41,349 | 41,910 | 98.66% |
-| Total Registers | 39,860 | — | — |
+| Logic Utilization (ALMs) | 41,342 | 41,910 | 98.64% |
+| Total Registers | 39,758 | — | — |
 | M10K RAM Blocks | 553 | 553 | 100.00% |
 | Block Memory Bits | 4,412,143 | 5,662,720 | 77.92% |
 | DSP Blocks | 45 | 112 | 40.18% |
 | PLLs | 5 | 6 | 83.33% |
 
-### 4-Corner TimeQuest Timing Summary (0.000 ns TNS, 173 / 173 Checks Passed)
+### 4-Corner TimeQuest Timing Summary (0.000 ns TNS, 172 / 172 Checks Passed)
 
 | Clock Domain | Frequency | Worst Setup Slack | Worst Hold Slack | Setup TNS | Hold TNS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| clk_cpu (P55C, FPU/MMX, L1/L2, Chipset, DDR3) | 80.000 MHz | +0.379 ns | +0.106 ns | 0.000 ns | 0.000 ns |
-| pll_vram (ET6000 SDRAM & Pixel Scanout) | 108.000 MHz | +0.270 ns | +0.114 ns | 0.000 ns | 0.000 ns |
-| sdram_clk_pin (External SDRAM Pad I/O) | 108.000 MHz | +1.388 ns | +1.898 ns | 0.000 ns | 0.000 ns |
-| pll_hdmi (1080p60 HDMI Scaler) | 148.500 MHz | +0.362 ns | +0.051 ns | 0.000 ns | 0.000 ns |
-| h2f_user0_clk (HPS Control) | 100.000 MHz | +0.664 ns | +0.084 ns | 0.000 ns | 0.000 ns |
-| pll_aud_inst (SB16 & OPL3 Audio Synthesis) | 45.158 MHz | +2.491 ns | +0.120 ns | 0.000 ns | 0.000 ns |
-| pll_audio (I2S / SPDIF Audio Out) | 24.576 MHz | +13.525 ns | +0.115 ns | 0.000 ns | 0.000 ns |
-| FPGA_CLK1_50 / FPGA_CLK2_50 | 50.000 MHz | +5.752 ns | +0.120 ns | 0.000 ns | 0.000 ns |
-| Design-Wide Worst-Case | — | +0.270 ns | +0.051 ns | 0.000 ns | 0.000 ns |
+| clk_cpu (P55C, FPU/MMX, L1/L2, Chipset, DDR3) | 80.000 MHz | +0.026 ns | +0.078 ns | 0.000 ns | 0.000 ns |
+| pll_vram (ET6000 SDRAM & Pixel Scanout) | 108.000 MHz | +0.266 ns | +0.117 ns | 0.000 ns | 0.000 ns |
+| sdram_clk_pin (External SDRAM Pad I/O) | 108.000 MHz | +1.357 ns | +1.902 ns | 0.000 ns | 0.000 ns |
+| pll_hdmi (1080p60 HDMI Scaler) | 148.500 MHz | +0.162 ns | +0.086 ns | 0.000 ns | 0.000 ns |
+| h2f_user0_clk (HPS Control) | 100.000 MHz | +0.999 ns | +0.079 ns | 0.000 ns | 0.000 ns |
+| pll_aud_inst (SB16 & OPL3 Audio Synthesis) | 45.158 MHz | +4.141 ns | +0.117 ns | 0.000 ns | 0.000 ns |
+| pll_audio (I2S / SPDIF Audio Out) | 24.576 MHz | +12.440 ns | +0.120 ns | 0.000 ns | 0.000 ns |
+| FPGA_CLK1_50 / FPGA_CLK2_50 | 50.000 MHz | +5.375 ns | +0.123 ns | 0.000 ns | 0.000 ns |
+| Design-Wide Worst-Case | — | +0.026 ns | +0.078 ns | 0.000 ns | 0.000 ns |
 
 ### Building from Source
 

@@ -57,7 +57,7 @@ set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 1.51
 set_global_assignment -name ALLOW_ANY_RAM_SIZE_FOR_RECOGNITION OFF
 set_global_assignment -name AUTO_RESOURCE_SHARING ON
 set_global_assignment -name DSP_BLOCK_BALANCING "DSP BLOCKS"
-set_global_assignment -name SEED 3
+set_global_assignment -name SEED 8
 
 set_global_assignment -name VERILOG_MACRO "PENTIUM_VIDEO_ET6000=1"
 set_global_assignment -name VERILOG_MACRO "PENTIUM_ET6K_DEF_MHZ=80"
@@ -92,10 +92,6 @@ set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentiu
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|m2a_skid_pa_q*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|m1_m2_q.esp_upd*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA" -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|*"
-set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core"
-set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|*"
-set_instance_assignment -name MUX_RESTRUCTURE AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core"
-set_instance_assignment -name MUX_RESTRUCTURE AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|*"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_alu:u_alu"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_decode:u_decode"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_l1d:u_l1d"
@@ -107,9 +103,13 @@ set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_p
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_muldiv:u_muldiv"
 set_instance_assignment -name AUTO_RESOURCE_SHARING ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_muldiv:u_muldiv"
 set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_muldiv:u_muldiv"
-set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_sys_exec:u_sys_exec"
-set_instance_assignment -name MUX_RESTRUCTURE OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_sys_exec:u_sys_exec"
-set_instance_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_sys_exec:u_sys_exec"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_sys_exec:u_sys_exec"
+set_instance_assignment -name AUTO_RESOURCE_SHARING ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_sys_exec:u_sys_exec"
+set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_sys_exec:u_sys_exec"
+set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core"
+set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|*"
+set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core"
+set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|*"
 
 # 5-DSP x87 FPU & MMX (DOS_ULTIMATE=1: SPEED regfile unpacked first, AREA + packing on rest)
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_regfile:u_regfile"
@@ -138,8 +138,8 @@ set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_p
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|l2_cache:u_l2_cache|*"
 set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|l2_cache:u_l2_cache"
 set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|l2_cache:u_l2_cache|*"
-set_instance_assignment -name MUX_RESTRUCTURE AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|l2_cache:u_l2_cache"
-set_instance_assignment -name MUX_RESTRUCTURE AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|l2_cache:u_l2_cache|*"
+set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|l2_cache:u_l2_cache"
+set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|l2_cache:u_l2_cache|*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|l2_cache:u_l2_cache|*"
 
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset"
@@ -156,7 +156,7 @@ set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAI
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|*"
 set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset"
 set_instance_assignment -name AUTO_RESOURCE_SHARING ON -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|*"
-set_instance_assignment -name MUX_RESTRUCTURE AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset"
+set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset"
 set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|*"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|chipset_bios_flash:u_flash"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|chipset_bios_flash:u_flash|*"

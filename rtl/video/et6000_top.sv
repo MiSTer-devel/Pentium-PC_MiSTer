@@ -135,9 +135,13 @@ module et6000_top
     logic [3:0]  bus_be_q;
     logic [31:0] bus_rdata_q;
     logic        fast_3da_clr_q;
+    logic        acl_q_pop_req, acl_q_grant;
+    logic [3:0]  acl_q_raddr;
 
-    assign cfg_m10k_raddr = (bus_st_q == BUS_IDLE) ? cfg_rd_addr_comb
-                                                   : {(bus_tgt_q == TGT_ACL_REG), bus_addr_q[7:2]};
+    assign acl_q_grant    = cfg_init_done_q && (bus_st_q == BUS_IDLE);
+    assign cfg_m10k_raddr = (acl_q_pop_req && acl_q_grant) ? {3'b110, acl_q_raddr}
+                          : (bus_st_q == BUS_IDLE)         ? cfg_rd_addr_comb
+                          :                                  {(bus_tgt_q == TGT_ACL_REG), bus_addr_q[7:2]};
 
     always_ff @(posedge clk_cpu) begin
         if (cfg_wr_en) pci_cfg_ram[cfg_wr_addr] <= cfg_wr_data;
@@ -520,7 +524,7 @@ module et6000_top
             6'h26, 6'h2B, 6'h2D: return 32'h0FFF_0FFF;
             6'h23:               return 32'hFF30_0FFF;
             6'h24:               return 32'hFF7F_FF7F;
-            6'h27:               return 32'hFFFF_0FFF;
+            6'h27:               return 32'hFFFF_FFFF;
             6'h29:               return 32'h01FF_FFFF;
             6'h2A:               return 32'hFFFF_7FFF;
             6'h2C:               return 32'hFFFF_0000;
@@ -634,7 +638,7 @@ module et6000_top
         end else begin
             case (bus_st_q)
                 BUS_IDLE: begin
-                    if (pci_ce && !unpack_busy && !vbe_pend_q && (any_pci_hit || any_isa_hit)) begin
+                    if (pci_ce && !acl_q_pop_req && !unpack_busy && !vbe_pend_q && (any_pci_hit || any_isa_hit)) begin
                         logic take_isa;
                         take_isa     = !any_pci_hit;
                         bus_is_isa_q <= take_isa;
@@ -1125,6 +1129,10 @@ module et6000_top
         .reg_be             (acl_reg_be),
         .reg_rdata          (acl_reg_rdata),
         .reg_ready          (acl_reg_ready),
+        .q_pop_req_o        (acl_q_pop_req),
+        .q_pop_grant_i      (acl_q_grant),
+        .q_pop_raddr_o      (acl_q_raddr),
+        .q_pop_rdata_i      (cfg_ram_raw_q),
         .host_stream_active (host_stream_active),
         .host_data_valid    (host_data_valid),
         .host_data_wdata    (host_data_wdata),
