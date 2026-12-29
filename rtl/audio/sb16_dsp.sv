@@ -721,7 +721,12 @@ module sb16_dsp #(
                             8'h36: mix_c_l_q <= reg_wdata[7:3];
                             8'h37: mix_c_r_q <= reg_wdata[7:3];
                             8'h3C: mix_3c_q  <= reg_wdata & 8'h1F;
-                            8'h80: mix_irq_q <= reg_wdata & 8'h0F;
+                            8'h80: begin
+                                // Only accept valid one-hot (or disabled) CT1745 IRQ selections;
+                                // ignore invalid multi-IRQ bitmasks (e.g. SBCTL.EXE 0xAD/0xAE).
+                                if ((reg_wdata[3:0] & (reg_wdata[3:0] - 4'd1)) == 4'd0)
+                                    mix_irq_q <= {4'h0, reg_wdata[3:0]};
+                            end
                             8'h81: mix_dma_q <= reg_wdata & 8'hEB;
                             8'h83: mix_83_q  <= reg_wdata;
                             8'h84: mix_84_q  <= reg_wdata;

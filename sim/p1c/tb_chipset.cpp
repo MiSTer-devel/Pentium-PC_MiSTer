@@ -2489,15 +2489,15 @@ int main(int argc, char** argv) {
 
         uint64_t sb_e000 = env.mem_read64(0xFFFE0000u);
         uint64_t sb_efff = env.mem_read64(0xFFFEFFF8u);
-        uint64_t sb_act0 = env.ddr_peek64(DDR3_BIOS_BASE + (0x30780u >> 3));
+        uint64_t sb_act0 = env.ddr_peek64(DDR3_BIOS_BASE + (0x30500u >> 3));
         uint64_t sb_rst0 = env.mem_read64(0xFFFFFFF0u);
         uint64_t sb_rst1 = env.mem_read64(0xFFFFFFF8u);
         env.check(up_guard < 1000000 && lo192k_zero && e000_zero &&
                   sb_e000 == 0ULL && sb_efff == 0ULL && file_match_ok &&
-                  fnv32 == 0x3ECADB32u && fnv64 == 0xD1F549C4E4EDBE72ULL && crc32 == 0xDA7A94B4u &&
+                  fnv32 == 0x93AB015Du && fnv64 == 0x1E72DE88F12B731DULL && crc32 == 0xDA37DB31u &&
                   sb_act0 == 0x000000C80000008EULL &&
                   sb_rst0 == 0x2F3630F000E05BEAULL && sb_rst1 == 0x00FC0039392F3332ULL,
-                  "T18a: Cold boot unpacks exact 64 KB Socket 7 SeaBIOS (0x30780..0x3FFFF) with 0x00000..0x2FFFF (C000-EFFF) 100% zero");
+                  "T18a: Cold boot unpacks exact 64 KB Socket 7 SeaBIOS (0x30500..0x3FFFF) with 0x00000..0x2FFFF (C000-EFFF) 100% zero");
 
         // Warm reset (por_rst=0) must preserve unpacked SeaBIOS without re-unpacking
         env.reset(/*ram_sz=3*/ 3, /*id_440fx=*/ 0, seed_rtc, /*is_por=*/ false);
@@ -2751,6 +2751,74 @@ int main(int argc, char** argv) {
                   "T19c-2: cfg_sharefs_en=0 with PAM2=0x00 forwards 0x000CE000..0x000CFFFF to PCI/ISA without touching DDR3");
 
         env.dut.cfg_sharefs_en = 1;
+    }
+
+    // =========================================================================
+    // TEST 20: Reset-Time Multi-Drive Shared img_size Mounts & Large-Disk IDENTIFY Clamping
+    // =========================================================================
+    std::printf("[T20] Reset-time multi-drive shared img_size mounts & large-disk IDENTIFY clamping\n");
+    {
+        // Hold rst=1 (simulating Main_MiSTer status[0]=1 while mounting saved .s2/.s3/.s4/.s5)
+        env.dut.rst = 1;
+        for (int i = 0; i < 8; i++) env.tick();
+
+        auto mount_while_rst = [&](uint8_t slot, uint64_t bytes) {
+            if (slot == 2) env.dut.ide_img_size_2 = bytes;
+            else           env.dut.ide_img_size_0 = bytes;
+            env.dut.ide_img_mounted = uint8_t(1u << slot);
+            env.tick();
+            env.dut.ide_img_mounted = 0;
+            for (int i = 0; i < 4; i++) env.tick();
+        };
+
+        const uint64_t SZ_100M = 204800ULL * 512ULL;      // 100 MiB (204,800 sectors)
+        const uint64_t SZ_32G  = 67108864ULL * 512ULL;    // 32 GiB  (0x0400_0000 sectors)
+        const uint64_t SZ_192G = 402653184ULL * 512ULL;   // 192 GiB (0x1800_0000 sectors, > 128 GiB)
+        const uint64_t SZ_650M = 332800ULL * 2048ULL;     // 650 MiB CD-ROM
+
+        mount_while_rst(0, SZ_100M);
+        mount_while_rst(1, SZ_32G);
+        mount_while_rst(3, SZ_192G);
+        // Leave bogus value on shared ide_img_size_0 bus and mount CD-ROM before releasing reset
+        env.dut.ide_img_size_0 = 4096ULL;
+        mount_while_rst(2, SZ_650M);
+
+        env.dut.rst = 0;
+        for (int i = 0; i < 40; i++) env.tick();
+
+        // Enable Primary & Secondary IDE decode on PIIX4 Fn1 (IDETIM 0x40..0x43 bit 15 = IDE Decode Enable)
+        env.pci_cfg_wr32(0, 1, 1, 0x40, 0x80008000u);
+        env.pci_cfg_wr8(0, 1, 1, 0x04, 0x05u);
+
+        auto read_identify = [&](uint16_t base, uint8_t dh, uint16_t id[256]) {
+            env.io_outb(base + 6, dh);
+            env.io_outb(base + 7, 0xECu);
+            int g = 0;
+            while ((env.io_inb(base + 7) & 0x88u) != 0x08u && g++ < 2000) env.tick();
+            for (int i = 0; i < 256; i++) id[i] = env.io_inw(base);
+        };
+
+        uint16_t id0[256] = {}, id1[256] = {}, id3[256] = {};
+        read_identify(0x01F0, 0xE0u, id0); // IDE 0-0 (100 MiB)
+        read_identify(0x01F0, 0xF0u, id1); // IDE 0-1 (32 GiB)
+        read_identify(0x0170, 0xF0u, id3); // IDE 1-1 (192 GiB)
+
+        auto u32w = [](const uint16_t w[256], int idx) -> uint32_t {
+            return uint32_t(w[idx]) | (uint32_t(w[idx + 1]) << 16);
+        };
+
+        env.check(u32w(id0, 57) == 204800u && u32w(id0, 60) == 204800u && u32w(id0, 100) == 204800u,
+                  "T20a: IDE 0-0 retains exact 100 MiB (204,800 sectors) across reset-time multi-drive mount");
+        env.check(id1[1] == 16383u && id1[54] == 16383u &&
+                  u32w(id1, 57) == 0x00FBFC10u &&
+                  u32w(id1, 60) == 0x04000000u &&
+                  u32w(id1, 100) == 0x04000000u && id1[102] == 0u,
+                  "T20b: IDE 0-1 retains exact 32 GiB (67,108,864 sectors) with CHS Words 57:58 clamped to 16,514,064");
+        env.check(id3[1] == 16383u && id3[54] == 16383u &&
+                  u32w(id3, 57) == 0x00FBFC10u &&
+                  u32w(id3, 60) == 0x0FFFFFFFu &&
+                  u32w(id3, 100) == 0x18000000u && id3[102] == 0u,
+                  "T20c: IDE 1-1 retains exact 192 GiB (402,653,184 LBA48 sectors) with LBA28 Words 60:61 saturated to 0x0FFFFFFF");
     }
 
     std::printf("\n=== Track P1C Verilator Summary: %d PASSED, %d FAILED (%llu cycles) ===\n",

@@ -10,12 +10,12 @@ A 1997 Socket 7 Intel Pentium MMX PC core for MiSTer FPGA on the DE10-Nano Cyclo
 
 1. Hardware required: A DE10-Nano with an external MiSTer SDRAM module. System RAM (up to 256 MB) uses the onboard HPS DDR3 memory, while the external SDRAM module serves as dedicated 108 MHz video memory for the ET6000 graphics accelerator.
 2. Install the core: Copy `Pentium-PC_YYYYMMDD.rbf` from `releases/` into `/media/fat/_Computer/`. No external BIOS files are required; the core boots right out of the box using a built-in 64 KB Socket 7 SeaBIOS image and ET6000 VESA 2.0 video BIOS.
-3. Add disk images: Create `/media/fat/games/Pentium-PC/` and copy hard disk images (`.vhd`, `.img`), floppy images (`.img`, `.ima`, `.flp`), and CD-ROM images (`.iso`, `.cue`/`.bin`, `.chd`) into that folder.
+3. Add disk images: Create `/media/fat/games/Pentium-PC/` and copy hard disk images (`.vhd`, `.img`), floppy images (`.img`, `.ima`, `.flp`), and CD-ROM images (`.iso`, `.cue`/`.bin`, `.chd`) into that folder. Fixed-size `.vhd` and raw `.img` volumes of 32 GB, 64 GB, and larger (LBA28 up to 128 GiB, plus LBA48) work out of the box; dynamic/expanding `.vhd` files are not supported and must be converted to fixed-size `.vhd` images.
 4. Launch and mount drives: Start Pentium-PC from the Computer menu, press F12 to open the OSD, and mount disk images across Floppy A:, Floppy B:, and IDE 0-0: through IDE 1-1: (IDE 1-0: is the Secondary Master ATAPI CD-ROM). Floppy disks and CD-ROM images can be mounted, swapped, or unmounted (press Backspace inside the file picker) live without rebooting. Selecting `Reset settings` in the right-hand system menu resets core options and unmounts all disk images, whereas `Reset PC` reboots the guest PC with drives kept mounted.
 
 ### Optional Setup
 
-- Custom System BIOS (`boot0.rom`): The built-in 64 KB SeaBIOS occupies 0xF0000-0xFFFFF, leaving 0xD0000-0xEFFFF free for DOS EMM386/JEMM upper memory blocks and EMS page frames. To boot an alternate 128 KB or 256 KB Socket 7 BIOS (such as a retail Intel 430TX Award Modular BIOS v4.51PG image), place it at `/media/fat/games/Pentium-PC/boot0.rom` and it overrides SeaBIOS automatically (128 KB images mirror across the 256 KB flash window).
+- Custom System BIOS (`boot0.rom`): The built-in 64 KB SeaBIOS occupies 0xF0000-0xFFFFF, leaving 0xD0000-0xEFFFF free for DOS EMM386/JEMM upper memory blocks and EMS page frames. To boot an alternate 128 KB or 256 KB Socket 7 BIOS (such as a retail Intel 430TX Award Modular BIOS v4.51PG image), place it at `/media/fat/games/Pentium-PC/boot0.rom` and it overrides SeaBIOS automatically (128 KB images mirror across the 256 KB flash window). Unpatched 1997-1998 retail Award v4.51PG ROMs hang during POST on drives >= 32 GB (33.8 GB / 31.5 GiB) due to a classic 16-bit BIOS division bug; use the built-in SeaBIOS or a 128 GB-patched v4.51PG ROM when mounting 32 GB+ volumes.
 - Roland MT-32 and General MIDI: Select UART mode -> Connection: MIDI in MiSTer's system menu to route MPU-401 (0x330) traffic to MidiLink (MUNT, FluidSynth, USB-MIDI, or network MIDI), or attach an MT32-pi to the USER_IO port for automatic OSD synthesizer controls.
 - Host Shared Folder (`MISTERFS.EXE`): With OSD Shared Folder set to On (default) and a supporting `Main_MiSTer` binary, running MiSTer's DOS `MISTERFS.EXE` driver mounts `/media/fat/games/Pentium-PC/shared` (or the configured shared directory) directly as a DOS drive letter through an uncacheable upper-memory mailbox at 0xCE000-0xCFFFF.
 
@@ -115,32 +115,32 @@ Graphics run on a Tseng Labs ET6000 PCI accelerator (`rtl/video/et6000_*.sv`) ba
 
 ## Cyclone V Fit and 4-Corner Timing
 
-Synthesized and fitted with Quartus Prime 17.0.2 Lite Edition for the DE10-Nano Cyclone V SE (5CSEBA6U23I7, SEED 134, multicorner TimeQuest analysis enabled across Slow/Fast 1100mV -40 C and 100 C, 0 M10K inference drops, Silicon DRC 0 errors).
+Synthesized and fitted with Quartus Prime 17.0.2 Lite Edition for the DE10-Nano Cyclone V SE (5CSEBA6U23I7, SEED 3, multicorner TimeQuest analysis enabled across Slow/Fast 1100mV -40 C and 100 C, 0 M10K inference drops, Silicon DRC 0 errors).
 
 ### Resource Utilization
 
 | Resource | Used | Available | Utilization |
 | --- | ---: | ---: | ---: |
-| Logic Utilization (ALMs) | 41,357 | 41,910 | 98.68% |
-| Total Registers | 39,685 | — | — |
+| Logic Utilization (ALMs) | 41,349 | 41,910 | 98.66% |
+| Total Registers | 39,860 | — | — |
 | M10K RAM Blocks | 553 | 553 | 100.00% |
 | Block Memory Bits | 4,412,143 | 5,662,720 | 77.92% |
 | DSP Blocks | 45 | 112 | 40.18% |
 | PLLs | 5 | 6 | 83.33% |
 
-### 4-Corner TimeQuest Timing Summary (0.000 ns TNS, 172 / 172 Checks Passed)
+### 4-Corner TimeQuest Timing Summary (0.000 ns TNS, 173 / 173 Checks Passed)
 
 | Clock Domain | Frequency | Worst Setup Slack | Worst Hold Slack | Setup TNS | Hold TNS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| clk_cpu (P55C, FPU/MMX, L1/L2, Chipset, DDR3) | 80.000 MHz | +0.042 ns (+0.102 ns 100C) | +0.076 ns | 0.000 ns | 0.000 ns |
-| pll_vram (ET6000 SDRAM & Pixel Scanout) | 108.000 MHz | +0.274 ns | +0.058 ns | 0.000 ns | 0.000 ns |
-| sdram_clk_pin (External SDRAM Pad I/O) | 108.000 MHz | +1.368 ns | +1.900 ns | 0.000 ns | 0.000 ns |
-| pll_hdmi (1080p60 HDMI Scaler) | 148.500 MHz | +0.236 ns (+0.332 ns 100C) | +0.058 ns | 0.000 ns | 0.000 ns |
-| h2f_user0_clk (HPS Control) | 100.000 MHz | +0.608 ns | +0.089 ns | 0.000 ns | 0.000 ns |
-| pll_aud_inst (SB16 & OPL3 Audio Synthesis) | 45.158 MHz | +4.161 ns | +0.118 ns | 0.000 ns | 0.000 ns |
-| pll_audio (I2S / SPDIF Audio Out) | 24.576 MHz | +14.138 ns | +0.166 ns | 0.000 ns | 0.000 ns |
-| FPGA_CLK1_50 / FPGA_CLK2_50 | 50.000 MHz | +5.454 ns | +0.164 ns | 0.000 ns | 0.000 ns |
-| Design-Wide Worst-Case | — | +0.042 ns | +0.058 ns | 0.000 ns | 0.000 ns |
+| clk_cpu (P55C, FPU/MMX, L1/L2, Chipset, DDR3) | 80.000 MHz | +0.379 ns | +0.106 ns | 0.000 ns | 0.000 ns |
+| pll_vram (ET6000 SDRAM & Pixel Scanout) | 108.000 MHz | +0.270 ns | +0.114 ns | 0.000 ns | 0.000 ns |
+| sdram_clk_pin (External SDRAM Pad I/O) | 108.000 MHz | +1.388 ns | +1.898 ns | 0.000 ns | 0.000 ns |
+| pll_hdmi (1080p60 HDMI Scaler) | 148.500 MHz | +0.362 ns | +0.051 ns | 0.000 ns | 0.000 ns |
+| h2f_user0_clk (HPS Control) | 100.000 MHz | +0.664 ns | +0.084 ns | 0.000 ns | 0.000 ns |
+| pll_aud_inst (SB16 & OPL3 Audio Synthesis) | 45.158 MHz | +2.491 ns | +0.120 ns | 0.000 ns | 0.000 ns |
+| pll_audio (I2S / SPDIF Audio Out) | 24.576 MHz | +13.525 ns | +0.115 ns | 0.000 ns | 0.000 ns |
+| FPGA_CLK1_50 / FPGA_CLK2_50 | 50.000 MHz | +5.752 ns | +0.120 ns | 0.000 ns | 0.000 ns |
+| Design-Wide Worst-Case | — | +0.270 ns | +0.051 ns | 0.000 ns | 0.000 ns |
 
 ### Building from Source
 

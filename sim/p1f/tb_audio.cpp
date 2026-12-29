@@ -1752,6 +1752,45 @@ int main(int argc, char** argv) {
                     pk_l, mag_l_full, mag_l_half, pk_r, mag_r_full, mag_r_third);
     }
 
+    // ------------------------------------------------------------------------
+    // TEST 10: CT1745 Mixer 0x80 One-Hot IRQ Guard (SBCTL.EXE I7 T6 Compatibility)
+    // ------------------------------------------------------------------------
+    std::printf("[TEST 10] CT1745 Mixer 0x80 one-hot IRQ guard (SBCTL.EXE I7 T6 0xAD/0xAE)...\n");
+    {
+        auto sb_mix_w = [&](uint8_t idx, uint8_t val) {
+            tb.io_write8(0x224, idx);
+            tb.io_write8(0x225, val);
+        };
+        auto sb_mix_r = [&](uint8_t idx) -> uint8_t {
+            tb.io_write8(0x224, idx);
+            return tb.io_read8(0x225);
+        };
+
+        // SBCTL.EXE I7 T6 writes 0x04 (IRQ 7) followed by 0xAE (ao486 T6 magic) to Mixer 0x80
+        sb_mix_w(0x80, 0x04);
+        CHECK(sb_mix_r(0x80) == 0x04, "Mixer 0x80 did not latch 0x04 (IRQ 7)");
+        sb_mix_w(0x80, 0xAE);
+        sb_mix_w(0x80, 0xAD);
+        sb_mix_w(0x80, 0x0F);
+        CHECK(sb_mix_r(0x80) == 0x04, "Mixer 0x80 clobbered by invalid multi-IRQ write: got 0x%02X", sb_mix_r(0x80));
+
+        // Trigger 8-bit DSP IRQ (0xF2) and verify IRQ 7 asserts (and IRQ 5 does not!)
+        tb.io_read8(0x22E);
+        for (int i = 0; i < 40; ++i) tb.step_sdram(false);
+        tb.io_write8(0x22C, 0xF2);
+        for (int i = 0; i < 40; ++i) tb.step_sdram(false);
+        uint16_t irqs = get_isa_rsp(tb.dut->isa_rsp).irq;
+        CHECK((irqs & (1u << 7)) != 0 && (irqs & (1u << 5)) == 0,
+              "Expected IRQ 7 active after SBCTL I7 T6 sequence, got irq mask 0x%04X", irqs);
+        tb.io_read8(0x22E);
+        for (int i = 0; i < 40; ++i) tb.step_sdram(false);
+
+        // Restore IRQ 5 (with upper nibble 0xF2 RMW style to verify upper-nibble tolerance)
+        sb_mix_w(0x80, 0xF2);
+        CHECK(sb_mix_r(0x80) == 0x02, "Mixer 0x80 RMW 0xF2 did not latch 0x02 (IRQ 5)");
+        std::printf("  PASS: CT1745 Mixer 0x80 preserves IRQ 7 across 0xAD/0xAE/0x0F writes\n");
+    }
+
     std::printf("  SDRAM stats: reads=%d writes=%d refreshes=%d\n",
                 tb.sdram.read_count, tb.sdram.write_count, tb.sdram.ref_count);
     std::printf("ALL P1F AUDIO TESTS PASSED (100%%)!\n");

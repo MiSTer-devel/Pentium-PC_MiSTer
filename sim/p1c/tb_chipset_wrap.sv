@@ -196,6 +196,12 @@ module tb_chipset_wrap
         ide_blk_i[0].sd_buff_dout = ide_sd_buff_dout_0;
         ide_blk_i[0].sd_buff_wr   = ide_sd_buff_wr_0;
 
+        // Share ide_img_size_0 across HDD slots 1 (Pri-S) and 3 (Sec-S) to mirror
+        // the single shared 64-bit hps_io img_size bus in PentiumPC.sv.
+        ide_blk_i[1].img_mounted  = ide_img_mounted[1];
+        ide_blk_i[1].img_readonly = ide_img_readonly[1];
+        ide_blk_i[1].img_size     = ide_img_size_0;
+
         ide_blk_i[2].img_mounted  = ide_img_mounted[2];
         ide_blk_i[2].img_readonly = ide_img_readonly[2];
         ide_blk_i[2].img_size     = ide_img_size_2;
@@ -203,6 +209,10 @@ module tb_chipset_wrap
         ide_blk_i[2].sd_buff_addr = ide_sd_buff_addr_2;
         ide_blk_i[2].sd_buff_dout = ide_sd_buff_dout_2;
         ide_blk_i[2].sd_buff_wr   = ide_sd_buff_wr_2;
+
+        ide_blk_i[3].img_mounted  = ide_img_mounted[3];
+        ide_blk_i[3].img_readonly = ide_img_readonly[3];
+        ide_blk_i[3].img_size     = ide_img_size_0;
 
         host_req.valid       = h_valid;
         host_req.is_io       = h_is_io;

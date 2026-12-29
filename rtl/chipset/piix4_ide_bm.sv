@@ -550,7 +550,7 @@ module piix4_ide_bm
     wire [2:0] mnt_ata_vec = {ide_blk_i[3].img_mounted, ide_blk_i[1].img_mounted, ide_blk_i[0].img_mounted};
     wire [2:0] cap_req_vec = mnt_ata_vec | cap_dirty_q;
     assign cap_wr_drv      = cap_req_vec[0] ? 2'd0 : (cap_req_vec[1] ? 2'd1 : 2'd3);
-    assign cap_wr_commit   = eng_run && !por_rst && (|cap_req_vec);
+    assign cap_wr_commit   = (eng_run || rst) && !por_rst && (|cap_req_vec);
 
     always_ff @(posedge clk_cpu) begin
         if (por_rst) begin
@@ -582,8 +582,8 @@ module piix4_ide_bm
         ctx_addr  = {3'b111, sel_drv_abs};
         ctx_wdata = 32'd0;
 
-        if (sw_st_q == SW_INIT) begin
-            ctx_we   = !rst;
+        if ((sw_st_q == SW_INIT) && !rst) begin
+            ctx_we   = 1'b1;
             ctx_addr = {1'b1, sw_idx_q};
             case (sw_idx_q)
                 4'd0:    ctx_wdata = 32'hA0EB_1401;
@@ -637,6 +637,8 @@ module piix4_ide_bm
                         ((|sel_cap_c[31:26] || (id_cyl_raw_c > 17'd16383)) ? 16'd16383 : id_cyl_raw_c[15:0]);
     end
 
+    wire         id_chs_ovf_c   = (sel_cap_c > 32'h00FB_FC10);
+    wire         id_lba28_ovf_c = |sel_cap_c[31:28];
     logic [15:0] fill_rom_word;
     always_comb begin
         fill_rom_word = id_rom_q;
@@ -645,13 +647,16 @@ module piix4_ide_bm
                 fill_rom_word = 16'h0000;
             end else if (!sel_is_atapi) begin
                 case (fifo_idx_q[6:0])
-                    7'd1, 7'd54:          fill_rom_word = id_cyl_chs_q;
-                    7'd55:                fill_rom_word = {8'd0, drv_heads_q[sel_drv]};
-                    7'd56:                fill_rom_word = {8'd0, drv_spt_q[sel_drv]};
-                    7'd57, 7'd60, 7'd100: fill_rom_word = sel_cap_c[15:0];
-                    7'd58, 7'd101:        fill_rom_word = sel_cap_c[31:16];
-                    7'd59:                fill_rom_word = (drv_multi_q[sel_drv] != 8'd0) ? {8'h01, drv_multi_q[sel_drv]} : 16'h0000;
-                    7'd61:                fill_rom_word = {4'd0, sel_cap_c[27:16]};
+                    7'd1, 7'd54:   fill_rom_word = id_cyl_chs_q;
+                    7'd55:         fill_rom_word = {8'd0, drv_heads_q[sel_drv]};
+                    7'd56:         fill_rom_word = {8'd0, drv_spt_q[sel_drv]};
+                    7'd57:         fill_rom_word = id_chs_ovf_c   ? 16'hFC10 : sel_cap_c[15:0];
+                    7'd58:         fill_rom_word = id_chs_ovf_c   ? 16'h00FB : sel_cap_c[31:16];
+                    7'd59:         fill_rom_word = (drv_multi_q[sel_drv] != 8'd0) ? {8'h01, drv_multi_q[sel_drv]} : 16'h0000;
+                    7'd60:         fill_rom_word = id_lba28_ovf_c ? 16'hFFFF : sel_cap_c[15:0];
+                    7'd61:         fill_rom_word = id_lba28_ovf_c ? 16'h0FFF : {4'd0, sel_cap_c[27:16]};
+                    7'd100:        fill_rom_word = sel_cap_c[15:0];
+                    7'd101:        fill_rom_word = sel_cap_c[31:16];
                     default: ;
                 endcase
             end

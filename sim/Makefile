@@ -36,7 +36,7 @@ RTL_SRCS := \
 
 all: lint fw
 
-lint: lint-units
+lint: $(if $(wildcard $(ROOT)/quartus_unit),lint-units)
 	$(VERILATOR) $(VLINT_FLAGS) --top-module cpu_pll_reconfig $(ROOT)/rtl/cpu_pll_reconfig.sv
 	$(VERILATOR) $(VLINT_FLAGS) --top-module pentium_pc_top $(PKG_SRCS) $(RTL_SRCS)
 	$(VERILATOR) $(VLINT_FLAGS) -GENABLE_AWE32=0 -GENABLE_GUS=1 --top-module pentium_pc_top $(PKG_SRCS) $(RTL_SRCS)
