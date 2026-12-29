@@ -16,6 +16,7 @@ package et6000_pkg;
     typedef struct packed {
         logic       lfb_en;       // PCI_CMD[1] && BAR0 mapped && linear aperture active
         logic       lin_mmio_en;  // CFG/IO 0x40[1]: exclude BAR0 + 0x3FE000..0x3FFFFF (8 KB MMIO)
+        logic       mmu2_strm_en; // Exclude BAR0 + 0x200000..0x201FFF when MMU2 host streaming active
         logic [7:0] bar0_base;    // BAR0[31:24] (16 MB aligned PCI aperture)
         logic       a0000_en;     // Eligible flat 64 KB 0xA0000..0xAFFFF fastpath window
         logic [5:0] wr_bank;      // {0x3CB[1:0], 0x3CD[3:0]} 64 KB write bank (0..63 -> 4 MB)
@@ -62,7 +63,8 @@ package et6000_pkg;
         return cfg.lfb_en &&
                (paddr[31:24] == cfg.bar0_base) &&
                (paddr[23:22] == 2'b00) &&
-               !(cfg.lin_mmio_en && (paddr[21:13] == 9'h1FF));
+               !(cfg.lin_mmio_en && (paddr[21:13] == 9'h1FF)) &&
+               !(cfg.mmu2_strm_en && (paddr[21:13] == 9'h100));
     endfunction
 
     function automatic logic et6k_a0000_fast_hit(

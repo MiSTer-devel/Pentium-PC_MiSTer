@@ -142,6 +142,21 @@ acl_wait_idle:
     popl  %eax
     ret
 
+/* Same ACL idle wait via upper-16 MB BAR0 + 0xFFFF36 MMIO alias (0xE0FFFF36) */
+acl_wait_idle_hi:
+    pushl %eax
+    pushl %ecx
+    movl  $2500000, %ecx
+1:  addr32 movb  %ds:(0xE0FFFF36), %al
+    testb $0x03, %al
+    jz    2f
+    decl  %ecx
+    jnz   1b
+    REPORT_FAIL 0x0AF0
+2:  popl  %ecx
+    popl  %eax
+    ret
+
 bios_entry:
     cli
     cld
@@ -1181,6 +1196,279 @@ bios_entry:
 
     CAPTURE_FRAME 0x08
     REPORT_PASS 0x0009
+
+    /* ===================================================================== */
+    /* TEST 10: 16 MB BAR0 MMIO Aliasing, CR30/31 Scanline Counter, Linear   */
+    /*          MMU2 Host Stream, MSB-First Mix, Trapezoids & StretchBlt     */
+    /* ===================================================================== */
+    POST  0xA0
+
+    movw  $0x4F02, %ax
+    movw  $0xC114, %bx           /* VBE 800x600x16 (5:6:5 LFB @ 0xE000_0000, no BIOS clear) */
+    int   $0x10
+    cli
+    cld
+    pushw %ax
+    call  enable_unreal_ds_es
+    popw  %ax
+    cmpw  $0x004F, %ax
+    je    1f
+    REPORT_FAIL 0x0A01
+1:
+    /* Enable LIN_EN | MMIO_EN | MMU_B8000_EN (0x6040) */
+    movw  $0x6040, %dx
+    inb   %dx, %al
+    orb   $0x07, %al
+    outb  %al, %dx
+
+    /* 10A. Verify 16 MB BAR0 + 0xFFFFxx ACL MMIO alias, +0xFFF3Dx VGA MMIO alias,
+     *      +0x3FE000 / +0xFFE000 external media bus 0xFFFFFFFF readback, and
+     *      non-aliasing upper-12 MB unpopulated VRAM (0xE040_0000 / 0xE0C0_0000). */
+    addr32 movb  %ds:(0xE0FFFF36), %al
+    testb $0x03, %al
+    jz    1f
+    REPORT_FAIL 0x0A02
+1:
+    addr32 movb  $0xFF, %ds:(0xE0FFFF13)
+    addr32 cmpb  $0x70, %ds:(0xE03FFF13)
+    je    1f
+    REPORT_FAIL 0x0A03
+1:  addr32 cmpb  $0x70, %ds:(0xE0FFFF13)
+    je    1f
+    REPORT_FAIL 0x0A04
+1:
+    addr32 movb  $0x21, %ds:(0xE0FFF3D4)
+    addr32 cmpb  $0x60, %ds:(0xE0FFF3D5)
+    je    1f
+    REPORT_FAIL 0x0A05
+1:
+    /* External media bus probe at BAR0+0x3FE038 & BAR0+0xFFE000 must read 0xFFFFFFFF
+     * and absorb writes without disturbing VGA CRTC index 0x21. */
+    addr32 movl  $0x00000000, %ds:(0xE03FE038)
+    addr32 movl  $0x00000000, %ds:(0xE0FFE000)
+    addr32 cmpl  $0xFFFFFFFF, %ds:(0xE03FE038)
+    je    1f
+    REPORT_FAIL 0x0A06
+1:  addr32 cmpl  $0xFFFFFFFF, %ds:(0xE0FFE000)
+    je    1f
+    REPORT_FAIL 0x0A07
+1:  addr32 cmpb  $0x21, %ds:(0xE0FFF3D4)
+    je    1f
+    REPORT_FAIL 0x0A08
+1:
+    addr32 movl  $0x12345678, %ds:(0xE0800000)
+    addr32 movl  $0x87654321, %ds:(0xE0C00000)
+    addr32 cmpl  $0xFFFFFFFF, %ds:(0xE0800000)
+    je    1f
+    REPORT_FAIL 0x0A09
+1:  addr32 cmpl  $0xFFFFFFFF, %ds:(0xE0C00000)
+    je    1f
+    REPORT_FAIL 0x0A0A
+1:
+    /* 10B. Verify live CRTC 0x30 / 0x31 12-bit vertical scanline counter advances */
+2:  movw  $0x03D4, %dx
+    movb  $0x31, %al; outb %al, %dx; incw %dx; inb %dx, %al; movb %al, %bh; decw %dx
+    movb  $0x30, %al; outb %al, %dx; incw %dx; inb %dx, %al; movb %al, %bl; decw %dx
+    movb  $0x31, %al; outb %al, %dx; incw %dx; inb %dx, %al
+    cmpb  %bh, %al
+    jne   2b
+    testb $0xF0, %bh             /* Upper nibble CR31[7:4] must read 0 */
+    jz    1f
+    REPORT_FAIL 0x0A0B
+1:
+    movl  $200000, %ecx
+3:  movw  $0x03D4, %dx
+    movb  $0x31, %al; outb %al, %dx; incw %dx; inb %dx, %al; movb %al, %ah; decw %dx
+    movb  $0x30, %al; outb %al, %dx; incw %dx; inb %dx, %al; movw %ax, %si; decw %dx
+    movb  $0x31, %al; outb %al, %dx; incw %dx; inb %dx, %al
+    cmpb  %ah, %al
+    jne   3b
+    testb $0xF0, %ah
+    jz    4f
+    REPORT_FAIL 0x0A0C
+4:  cmpw  %bx, %si
+    jne   5f
+    decl  %ecx
+    jnz   3b
+    REPORT_FAIL 0x0A0D           /* CR30/CR31 scanline counter stuck */
+5:  cmpw  $700, %si
+    jbe   1f
+    REPORT_FAIL 0x0A0E
+1:
+    /* Prepare off-screen assets at 0x22_0000+ (leaving 0x20_0000 for MMU2 sentinel) */
+    addr32 movb  $0x00, %ds:(0xE0FFFF30)
+    addr32 movb  $0x11, %ds:(0xE0FFFF31)
+    addr32 movb  $0x70, %ds:(0xE0FFFF13)
+
+    addr32 movl  $0x21042104, %ds:(0xE0220000) /* Dark Gray 0x2104 */
+    addr32 movl  $0xFFFFFFFF, %ds:(0xE0220010) /* White     0xFFFF */
+    addr32 movl  $0x001F001F, %ds:(0xE0220020) /* Blue      0x001F */
+    addr32 movl  $0xFFE0FFE0, %ds:(0xE0220030) /* Yellow    0xFFE0 */
+    addr32 movl  $0xF800F800, %ds:(0xE0220040) /* Red       0xF800 */
+    addr32 movl  $0xFD20FD20, %ds:(0xE0220050) /* Orange    0xFD20 */
+
+    /* 128B-aligned 8x8 x 16-bpp pattern tile at 0x22_0100:
+     *   rows 0..3: cols 0..3 = Cyan  0x07FF, cols 4..7 = Magenta 0xF81F
+     *   rows 4..7: cols 0..3 = Green 0x07E0, cols 4..7 = White   0xFFFF */
+    movl  $0xE0220100, %edi
+    movl  $4, %edx
+2:  movl  $0x07FF07FF, %eax; stosl %eax, %es:(%edi); stosl %eax, %es:(%edi)
+    movl  $0xF81FF81F, %eax; stosl %eax, %es:(%edi); stosl %eax, %es:(%edi)
+    decl  %edx; jnz 2b
+    movl  $4, %edx
+3:  movl  $0x07E007E0, %eax; stosl %eax, %es:(%edi); stosl %eax, %es:(%edi)
+    movl  $0xFFFFFFFF, %eax; stosl %eax, %es:(%edi); stosl %eax, %es:(%edi)
+    decl  %edx; jnz 3b
+
+    /* 4-px 16-bpp StretchBlt magnify source at 0x22_0300: [Red, Green, Blue, Yellow] */
+    addr32 movl  $0x07E0F800, %ds:(0xE0220300)
+    addr32 movl  $0xFFE0001F, %ds:(0xE0220304)
+
+    /* 8-px 16-bpp StretchBlt shrink source at 0x22_0320: [Red, 3xBlue, Yellow, 3xGreen] */
+    addr32 movl  $0x001FF800, %ds:(0xE0220320)
+    addr32 movl  $0x001F001F, %ds:(0xE0220324)
+    addr32 movl  $0x07E0FFE0, %ds:(0xE0220328)
+    addr32 movl  $0x07E007E0, %ds:(0xE022032C)
+
+    /* Solid fill 800x600 screen with Dark Gray 0x2104 via BAR0 + 0xFFFFxx MMIO alias */
+    addr32 movl  $0x00220000, %ds:(0xE0FFFF80)
+    addr32 movw  $3,          %ds:(0xE0FFFF88)
+    addr32 movw  $1599,       %ds:(0xE0FFFF8C)
+    addr32 movb  $0x10,       %ds:(0xE0FFFF8E)
+    addr32 movb  $0x00,       %ds:(0xE0FFFF8F)
+    addr32 movb  $0x02,       %ds:(0xE0FFFF90)
+    addr32 movb  $0x00,       %ds:(0xE0FFFF91)
+    addr32 movb  $0x77,       %ds:(0xE0FFFF92)
+    addr32 movb  $0x00,       %ds:(0xE0FFFF93)
+    addr32 movw  $1599,       %ds:(0xE0FFFF98)
+    addr32 movw  $599,        %ds:(0xE0FFFF9A)
+    addr32 movb  $0x33,       %ds:(0xE0FFFF9C)
+    addr32 movb  $0x00,       %ds:(0xE0FFFF9D)
+    addr32 movb  $0xAA,       %ds:(0xE0FFFF9E)
+    addr32 movb  $0xF0,       %ds:(0xE0FFFF9F)
+    addr32 movl  $0x00000000, %ds:(0xE0FFFFA0)
+    call  acl_wait_idle_hi
+
+    /* 10C. MIX_CTRL = 0xB2 MSB-First VRAM Mix-Map [8x16] -> (20,20), byte 0xC2 (1100_0010b) */
+    movl  $0xE0224000, %edi
+    movl  $4, %ecx
+    movl  $0xC2C2C2C2, %eax
+    rep   stosl %eax, %es:(%edi)
+
+    addr32 movl  $0x00220010,       %ds:(0xE0FFFF80) /* PAT = White 0xFFFF */
+    addr32 movl  $0x00220020,       %ds:(0xE0FFFF84) /* SRC = Blue  0x001F */
+    addr32 movw  $1,                %ds:(0xE0FFFF88)
+    addr32 movw  $1,                %ds:(0xE0FFFF8A)
+    addr32 movb  $0x01,             %ds:(0xE0FFFF90)
+    addr32 movb  $0x01,             %ds:(0xE0FFFF92)
+    addr32 movl  $(0x00224000 * 8), %ds:(0xE0FFFFA4)
+    addr32 movw  $8,                %ds:(0xE0FFFFA8)
+    addr32 movw  $15,               %ds:(0xE0FFFF98) /* 8 px * 2B - 1 */
+    addr32 movw  $15,               %ds:(0xE0FFFF9A) /* 16 rows - 1 */
+    addr32 movb  $0xB2,             %ds:(0xE0FFFF9C) /* MSB-first VRAM Mix-Map */
+    addr32 movb  $0xCC,             %ds:(0xE0FFFF9E) /* BG = Blue */
+    addr32 movb  $0xF0,             %ds:(0xE0FFFF9F) /* FG = White */
+    addr32 movl  $(20*1600 + 20*2), %ds:(0xE0FFFFA0)
+    call  acl_wait_idle_hi
+
+    /* 10D. Linear BAR0 + 0x200000 MMU2 Host-to-Screen Streaming (MIX_CTRL = 0x82 MSB-first)
+     *      Plant 0xCAFEBEEF in physical VRAM 0x20_0000 first to prove fastpath exclusion! */
+    addr32 movl  $0xCAFEBEEF, %ds:(0xE0200000)
+    addr32 cmpl  $0xCAFEBEEF, %ds:(0xE0200000)
+    je    1f
+    REPORT_FAIL 0x0A0F
+1:
+    addr32 movb  $0x74,             %ds:(0xE0FFFF13) /* APT[2]=1: BAR0+0x200000 -> ACL FIFO */
+    addr32 movl  $0x00220030,       %ds:(0xE0FFFF80) /* PAT = Yellow 0xFFE0 */
+    addr32 movl  $0x00220040,       %ds:(0xE0FFFF84) /* SRC = Red    0xF800 */
+    addr32 movb  $0x82,             %ds:(0xE0FFFF9C) /* MSB-first CPU Mix */
+    addr32 movw  $15,               %ds:(0xE0FFFF98) /* 8 px * 2B - 1 */
+    addr32 movw  $15,               %ds:(0xE0FFFF9A) /* 16 rows - 1 */
+    addr32 movl  $(20*1600 + 60*2), %ds:(0xE0FFFFA0)
+    movl  $0xE0200000, %edi
+    movl  $4, %ecx
+    movl  $0xA8A8A8A8, %eax                          /* 1010_1000b per row */
+    rep   stosl %eax, %es:(%edi)
+    call  acl_wait_idle_hi
+    addr32 movb  $0x70,             %ds:(0xE0FFFF13)
+
+    /* Verify underlying VRAM at 0x20_0000 was NOT overwritten by MMU2 stream */
+    addr32 cmpl  $0xCAFEBEEF, %ds:(0xE0200000)
+    je    1f
+    REPORT_FAIL 0x0A10
+1:
+    /* 10E-1. Dual-Edge Y-Major Triangle from 0-Width Apex (X_COUNT=0xFFF) @ (160,21),
+     *        height=33 rows (y=21..53), 8x8 pattern starting at unaligned row 5 (0x22_0150) */
+    addr32 movl  $0x00220150,       %ds:(0xE0FFFF80)
+    addr32 movw  $15,               %ds:(0xE0FFFF88)
+    addr32 movb  $0x34,             %ds:(0xE0FFFF90)
+    addr32 movb  $0x33,             %ds:(0xE0FFFF9C)
+    addr32 movb  $0x00,             %ds:(0xE0FFFF9D)
+    addr32 movb  $0xF0,             %ds:(0xE0FFFF9F)
+    addr32 movb  $0x61,             %ds:(0xE0FFFF8F) /* Trap, HostErr, Y-major, -X */
+    addr32 movw  $32,               %ds:(0xE0FFFFAA)
+    addr32 movw  $32,               %ds:(0xE0FFFFAC)
+    addr32 movw  $32,               %ds:(0xE0FFFFAE)
+    addr32 movb  $0x20,             %ds:(0xE0FFFF93) /* HostErr, Y-major, +X */
+    addr32 movw  $32,               %ds:(0xE0FFFFB2)
+    addr32 movw  $32,               %ds:(0xE0FFFFB4)
+    addr32 movw  $32,               %ds:(0xE0FFFFB6)
+    addr32 movw  $0x0FFF,           %ds:(0xE0FFFF98) /* 0-width apex */
+    addr32 movw  $32,               %ds:(0xE0FFFF9A)
+    addr32 movl  $(21*1600 + 160*2), %ds:(0xE0FFFFA0)
+    call  acl_wait_idle_hi
+
+    /* 10E-2. Dual-Edge X-Major Shallow Solid Trapezoid @ top (260..279, y=20),
+     *        17 rows (y=20..36), left -3 px/row, right +2 px/row -> bottom (212..311, y=36) */
+    addr32 movl  $0x00220050,       %ds:(0xE0FFFF80) /* Orange 0xFD20 */
+    addr32 movw  $1,                %ds:(0xE0FFFF88)
+    addr32 movb  $0x01,             %ds:(0xE0FFFF90)
+    addr32 movb  $0x65,             %ds:(0xE0FFFF8F) /* Trap, HostErr, X-major, -X */
+    addr32 movw  $95,               %ds:(0xE0FFFFAA)
+    addr32 movw  $16,               %ds:(0xE0FFFFAC)
+    addr32 movw  $48,               %ds:(0xE0FFFFAE)
+    addr32 movb  $0x24,             %ds:(0xE0FFFF93) /* HostErr, X-major, +X */
+    addr32 movw  $63,               %ds:(0xE0FFFFB2)
+    addr32 movw  $16,               %ds:(0xE0FFFFB4)
+    addr32 movw  $32,               %ds:(0xE0FFFFB6)
+    addr32 movw  $39,               %ds:(0xE0FFFF98) /* 20 px * 2B - 1 */
+    addr32 movw  $16,               %ds:(0xE0FFFF9A)
+    addr32 movl  $(20*1600 + 260*2), %ds:(0xE0FFFFA0)
+    call  acl_wait_idle_hi
+
+    /* 10F-1. Horizontal StretchBlt 3x Magnify (4 -> 12 px, STEP_INH=0xE1, XYDIR=0xB4) @ (360,24) */
+    addr32 movl  $0x00220300,       %ds:(0xE0FFFF84)
+    addr32 movw  $1,                %ds:(0xE0FFFF8A) /* SRC_Y_OFF = bpp - 1 = 1 */
+    addr32 movb  $0x77,             %ds:(0xE0FFFF92)
+    addr32 movb  $0x00,             %ds:(0xE0FFFF93)
+    addr32 movb  $0x33,             %ds:(0xE0FFFF9C)
+    addr32 movb  $0xE1,             %ds:(0xE0FFFF9D)
+    addr32 movb  $0xCC,             %ds:(0xE0FFFF9F)
+    addr32 movb  $0xB4,             %ds:(0xE0FFFF8F)
+    addr32 movw  $24,               %ds:(0xE0FFFFAA) /* ERROR_TERM = 2 * dst_w */
+    addr32 movw  $4,                %ds:(0xE0FFFFAC) /* DELTA_MINOR = src_w */
+    addr32 movw  $12,               %ds:(0xE0FFFFAE) /* DELTA_MAJOR = dst_w */
+    addr32 movw  $23,               %ds:(0xE0FFFF98) /* 12 px * 2B - 1 */
+    addr32 movw  $0x0FFF,           %ds:(0xE0FFFF9A)
+    addr32 movl  $(24*1600 + 360*2), %ds:(0xE0FFFFA0)
+    call  acl_wait_idle_hi
+
+    /* 10F-2. Horizontal StretchBlt 4:1 Shrink (8 -> 2 px, STEP_INH=0xE1, XYDIR=0xB0) @ (360,40) */
+    addr32 movl  $0x00220320,       %ds:(0xE0FFFF84)
+    addr32 movb  $0xB0,             %ds:(0xE0FFFF8F)
+    addr32 movw  $4,                %ds:(0xE0FFFFAA) /* ERROR_TERM = 2 * dst_w */
+    addr32 movw  $2,                %ds:(0xE0FFFFAC) /* DELTA_MINOR = dst_w */
+    addr32 movw  $8,                %ds:(0xE0FFFFAE) /* DELTA_MAJOR = src_w */
+    addr32 movw  $3,                %ds:(0xE0FFFF98) /* 2 px * 2B - 1 */
+    addr32 movw  $0x0FFF,           %ds:(0xE0FFFF9A)
+    addr32 movl  $(40*1600 + 360*2), %ds:(0xE0FFFFA0)
+    call  acl_wait_idle_hi
+
+    addr32 movb  $0x00,             %ds:(0xE0FFFF8F)
+    addr32 movb  $0x00,             %ds:(0xE0FFFF9D)
+
+    CAPTURE_FRAME 0x09
+    REPORT_PASS 0x000A
 
     /* Signal full test suite completion! */
     REPORT_PASS 0xFFFF

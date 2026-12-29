@@ -259,13 +259,14 @@ module et6000_top
     wire lin_mmio_en        = io_40_q[1];
 
     // Export quasi-static fastpath configuration to chipset_430tx_piix4
-    assign et6k_fast_cfg.lfb_en      = opt_vgaen_q && pci_mem_en_q && bar0_mapped && !unpack_busy;
-    assign et6k_fast_cfg.lin_mmio_en = lin_mmio_en;
-    assign et6k_fast_cfg.bar0_base   = bar0_hi_q;
-    assign et6k_fast_cfg.a0000_en    = opt_vgaen_q && vga_a0000_flat_ok && !legacy_mmu_a8000 &&
-                                       !unpack_busy && (cfg_vga_a0000_wc || scan_cfg.svga_mode);
-    assign et6k_fast_cfg.wr_bank     = wr_bank;
-    assign et6k_fast_cfg.rd_bank     = rd_bank;
+    assign et6k_fast_cfg.lfb_en       = opt_vgaen_q && pci_mem_en_q && bar0_mapped && !unpack_busy;
+    assign et6k_fast_cfg.lin_mmio_en  = lin_mmio_en;
+    assign et6k_fast_cfg.mmu2_strm_en = host_stream_active && mmu_apt[2];
+    assign et6k_fast_cfg.bar0_base    = bar0_hi_q;
+    assign et6k_fast_cfg.a0000_en     = opt_vgaen_q && vga_a0000_flat_ok && !legacy_mmu_a8000 &&
+                                        !unpack_busy && (cfg_vga_a0000_wc || scan_cfg.svga_mode);
+    assign et6k_fast_cfg.wr_bank      = wr_bank;
+    assign et6k_fast_cfg.rd_bank      = rd_bank;
 
     function automatic logic addr_in_legacy_mmu(input logic [31:15] addr_hi);
         if (!legacy_mmu_en) return 1'b0;
@@ -300,27 +301,6 @@ module et6000_top
                               pci_m2t.valid && (pci_m2t.space == PCI_MEM) &&
                               opt_vgaen_q && vmem_ram_en && addr_in_vga_win(pci_m2t.addr[31:15], vmem_win_mode);
 
-    // PCI BAR0 (16 MB: lower 4 MB MDRAM + optional 0x3FE000..0x3FFFFF MMIO, upper 12 MB unmapped 0xFFFFFFFF)
-    wire pci_bar0_hit       = !pci_rom_bar_hit &&
-                              pci_m2t.valid && (pci_m2t.space == PCI_MEM) && pci_mem_en_q &&
-                              bar0_mapped && (pci_m2t.addr[31:24] == bar0_hi_q);
-    wire bar0_unpop_hi12m   = pci_bar0_hit && (pci_m2t.addr[23:22] != 2'b00);
-    wire bar0_acl_mmio_hit  = pci_bar0_hit && lin_mmio_en && (pci_m2t.addr[23:8] == 16'h00_3FFF);
-    wire bar0_vga_mmio_hit  = pci_bar0_hit && lin_mmio_en && (pci_m2t.addr[23:13] == 11'h0_1FF) &&
-                              (pci_m2t.addr[12:8] != 5'h1F);
-    wire bar0_mmu2_strm_hit = pci_bar0_hit && pci_m2t.we && host_stream_active && mmu_apt[2] &&
-                              (pci_m2t.addr[23:13] == 11'h0_100);
-    wire bar0_lfb_pci_hit   = pci_bar0_hit && !bar0_unpop_hi12m && !bar0_acl_mmio_hit &&
-                              !bar0_vga_mmio_hit && !bar0_mmu2_strm_hit;
-
-    // PCI BAR1 I/O (IOBase + 0x00..0xFF, or 0xF100..0xF1FF fallback when BAR1 unassigned)
-    wire pci_bar1_io_hit    = pci_m2t.valid && (pci_m2t.space == PCI_IO) &&
-                              (pci_m2t.addr[31:16] == 16'd0) &&
-                              ((pci_io_en_q && bar1_mapped && (pci_m2t.addr[15:8] == bar1_hi_q)) ||
-                               (opt_vgaen_q && !bar1_mapped && (pci_m2t.addr[15:8] == 8'hF1)));
-    wire pci_bar1_clkdac    = pci_bar1_io_hit && is_clkdac_slice(pci_m2t.addr[7:2], pci_m2t.be);
-    wire pci_bar1_ram_hit   = pci_bar1_io_hit && !pci_bar1_clkdac;
-
     // PCI Legacy VGA I/O (0x3B0..0x3DF + 0x217A..0x217B)
     function automatic logic is_vga_io_addr(input logic [15:0] a, input logic color_sel);
         logic hit_3bx, hit_3cx, hit_3dx, hit_217x;
@@ -330,6 +310,32 @@ module et6000_top
         hit_217x = (a[15:2] == 14'h085E) && a[1]; // 0x217A..0x217B
         return hit_3bx || hit_3cx || hit_3dx || hit_217x;
     endfunction
+
+    // PCI BAR0 (16 MB: lower 4 MB MDRAM; 8 KB MMIO & MMU2 apertures alias across A[23:22])
+    wire pci_bar0_hit       = !pci_rom_bar_hit &&
+                              pci_m2t.valid && (pci_m2t.space == PCI_MEM) && pci_mem_en_q &&
+                              bar0_mapped && (pci_m2t.addr[31:24] == bar0_hi_q);
+    wire bar0_acl_mmio_hit  = pci_bar0_hit && lin_mmio_en && (pci_m2t.addr[21:8] == 14'h3FFF);
+    wire bar0_vga_mmio_hit  = pci_bar0_hit && lin_mmio_en && (pci_m2t.addr[21:12] == 10'h3FF) &&
+                              (pci_m2t.addr[11:8] != 4'hF) && opt_vgaen_q &&
+                              is_vga_io_addr({4'h0, pci_m2t.addr[11:0]}, vga_io_color_sel);
+    wire bar0_med_mmio_hit  = pci_bar0_hit && lin_mmio_en && (pci_m2t.addr[21:13] == 9'h1FF) &&
+                              !bar0_acl_mmio_hit && !bar0_vga_mmio_hit;
+    wire bar0_mmu2_strm_hit = pci_bar0_hit && pci_m2t.we && host_stream_active && mmu_apt[2] &&
+                              (pci_m2t.addr[21:13] == 9'h100);
+    wire bar0_unpop_hi12m   = pci_bar0_hit && (pci_m2t.addr[23:22] != 2'b00) &&
+                              !bar0_acl_mmio_hit && !bar0_vga_mmio_hit &&
+                              !bar0_med_mmio_hit && !bar0_mmu2_strm_hit;
+    wire bar0_lfb_pci_hit   = pci_bar0_hit && !bar0_unpop_hi12m && !bar0_acl_mmio_hit &&
+                              !bar0_vga_mmio_hit && !bar0_med_mmio_hit && !bar0_mmu2_strm_hit;
+
+    // PCI BAR1 I/O (IOBase + 0x00..0xFF, or 0xF100..0xF1FF fallback when BAR1 unassigned)
+    wire pci_bar1_io_hit    = pci_m2t.valid && (pci_m2t.space == PCI_IO) &&
+                              (pci_m2t.addr[31:16] == 16'd0) &&
+                              ((pci_io_en_q && bar1_mapped && (pci_m2t.addr[15:8] == bar1_hi_q)) ||
+                               (opt_vgaen_q && !bar1_mapped && (pci_m2t.addr[15:8] == 8'hF1)));
+    wire pci_bar1_clkdac    = pci_bar1_io_hit && is_clkdac_slice(pci_m2t.addr[7:2], pci_m2t.be);
+    wire pci_bar1_ram_hit   = pci_bar1_io_hit && !pci_bar1_clkdac;
 
     wire pci_io_vga_hit     = !pci_bar1_io_hit && pci_m2t.valid && (pci_m2t.space == PCI_IO) &&
                               (pci_m2t.addr[31:16] == 16'd0) && opt_vgaen_q &&
@@ -641,7 +647,7 @@ module et6000_top
                             bus_rdata_q    <= {8'd0, fast_3da_rdata, 16'd0};
                             fast_3da_clr_q <= 1'b1;
                             bus_st_q       <= BUS_RESP;
-                        end else if ((!take_isa && (bar0_unpop_hi12m || (pci_leg_mmu_hit && leg_mmu_is_unmap))) ||
+                        end else if ((!take_isa && (bar0_unpop_hi12m || bar0_med_mmio_hit || (pci_leg_mmu_hit && leg_mmu_is_unmap))) ||
                                      ( take_isa && (isa_leg_mmu_hit && leg_mmu_is_unmap))) begin
                             bus_rdata_q    <= 32'hFFFF_FFFF;
                             bus_st_q       <= BUS_RESP;
@@ -999,6 +1005,7 @@ module et6000_top
         .rst               (rst),
         .disp_de_cpu       (disp_de_cpu),
         .disp_vsync_cpu    (disp_vsync_cpu),
+        .disp_vcount_cpu   (disp_vcount_cpu),
         .bar1_hi_i         (bar1_mapped ? bar1_hi_q : 8'h00),
         .io_40_i           (io_40_q),
         .io_42_i           (io_42_q),
@@ -1143,7 +1150,7 @@ module et6000_top
 
     // Suppress unused-signal warnings on diagnostic status wires
     always_comb begin
-        if (&{1'b0, unpack_done, cr36_lin_en, disp_vline_cpu, disp_vcount_cpu,
+        if (&{1'b0, unpack_done, cr36_lin_en, disp_vline_cpu,
               vbe_ioctl.addr[24:16], vbe_ioctl.addr[0], pci_m2t.burst_cont,
               isa_req.dack, isa_req.tc, mmu_apt[1:0], bs_base_q[1:0], bus_addr_q[23:22]}) begin
         end

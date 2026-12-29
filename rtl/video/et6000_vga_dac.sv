@@ -19,6 +19,7 @@ module et6000_vga_dac
 
     input  logic           disp_de_cpu,
     input  logic           disp_vsync_cpu,
+    input  logic [11:0]    disp_vcount_cpu,
 
     // Live PCI / BAR1 extended config mirrors from et6000_top
     input  logic [7:0]     bar1_hi_i,
@@ -851,6 +852,10 @@ module et6000_vga_dac
                                     io_rd_imm_q <= bar1_hi_i; // CRITICAL ET6000 BAR1[15:8] mirror!
                                 end else if (crtc_idx_q == 6'h22) begin
                                     io_rd_imm_q <= 8'h00;
+                                end else if (crtc_idx_q == 6'h30) begin
+                                    io_rd_imm_q <= disp_vcount_cpu[7:0];
+                                end else if (crtc_idx_q == 6'h31) begin
+                                    io_rd_imm_q <= {4'd0, disp_vcount_cpu[11:8]};
                                 end else begin
                                     io_rd_src_q <= RDSRC_SHD;
                                 end
