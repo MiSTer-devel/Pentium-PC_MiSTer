@@ -80,6 +80,7 @@ module p55c_sys_exec
     output logic        gate_meta_we,
     output logic        gate_meta_is32,
     output logic        gate_meta_isint,
+    output logic [4:0]  gate_meta_pcnt,
     output logic        flags_wr_en,
     output logic [31:0] flags_wr_val,
     output logic        set_int_shadow,
@@ -136,7 +137,7 @@ module p55c_sys_exec
         end else if (aux_op == SEGLD_RING_CHK) begin
             lin_base_c  = segs[SEG_TR].base;
             lin_off_c   = tss32 ? (32'd4 + {27'd0, dpl_c, 3'b000}) : (32'd2 + {28'd0, dpl_c, 2'b00});
-            lim_lhs17_c = lin_off_c[16:0] + 17'd5;
+            lim_lhs17_c = lin_off_c[16:0] + (tss32 ? 17'd5 : 17'd3);
             lim_rhs_c   = segs[SEG_TR].limit;
         end else if (aux_op == SEGLD_IOBP_CHK) begin
             automatic logic [17:0] iobp_p1 = {1'b0, op_a[15:0], 1'b1} + {4'd0, port_addr[15:3], 1'b1};
@@ -157,7 +158,7 @@ module p55c_sys_exec
     logic        s1_lim_gt_q;
     logic        s1_tr_vme_bad_q;
     logic        s1_bound_fail_q;
-    logic [31:0] s1_bnd_bv_q, s1_bnd_lo_q, s1_bnd_hi_q;
+    logic [31:0] s1_bnd_bv_q;
     logic        s1_is_ltr_q;
     logic        s1_is_verr_q;
     logic [2:0]  s1_eff_seg_q;
@@ -195,12 +196,12 @@ module p55c_sys_exec
 
         if (s1_op32_q) begin
             bv2_c  = s1_bnd_bv_q;
-            blo2_c = s1_bnd_lo_q;
-            bhi2_c = s1_bnd_hi_q;
+            blo2_c = s1_op_a_q;
+            bhi2_c = s1_op_b_q;
         end else begin
             bv2_c  = {{16{s1_bnd_bv_q[15]}}, s1_bnd_bv_q[15:0]};
-            blo2_c = {{16{s1_bnd_lo_q[15]}}, s1_bnd_lo_q[15:0]};
-            bhi2_c = {{16{s1_bnd_hi_q[15]}}, s1_bnd_hi_q[15:0]};
+            blo2_c = {{16{s1_op_a_q[15]}}, s1_op_a_q[15:0]};
+            bhi2_c = {{16{s1_op_b_q[15]}}, s1_op_b_q[15:0]};
         end
         bnd_fail_s2_c = (bv2_c < blo2_c) || (bv2_c > bhi2_c);
     end
@@ -212,11 +213,9 @@ module p55c_sys_exec
             s1_lin_base_q      <= lin_base_c;
             s1_lin_off_q       <= lin_off_c;
             s1_lim_gt_q        <= (lim_rhs_c[31:17] == 15'd0) && (lim_lhs17_c > lim_rhs_c[16:0]);
-            s1_tr_vme_bad_q    <= !segs[SEG_TR].usable || (segs[SEG_TR].limit < 32'd103);
+            s1_tr_vme_bad_q    <= !segs[SEG_TR].usable || !segs[SEG_TR].ar[3] || (segs[SEG_TR].limit < 32'd103);
             s1_bound_fail_q    <= DOS_ULTIMATE ? 1'b0 : bnd_fail_c;
             s1_bnd_bv_q        <= inst_reg_val;
-            s1_bnd_lo_q        <= bnd_lo;
-            s1_bnd_hi_q        <= bnd_hi;
             s1_is_ltr_q        <= !u_imm[0] && dec_modrm[3];
             s1_is_verr_q       <= (dec_modrm[5:3] == 3'd4);
             s1_eff_seg_q       <= eff_seg;
@@ -272,6 +271,7 @@ module p55c_sys_exec
         gate_meta_we     = 1'b0;
         gate_meta_is32   = gate_is_32_q;
         gate_meta_isint  = gate_is_int_q;
+        gate_meta_pcnt   = 5'd0;
         flags_wr_en      = 1'b0;
         flags_wr_val     = eflags;
         set_int_shadow   = 1'b0;
@@ -642,6 +642,7 @@ module p55c_sys_exec
                         gate_meta_we    = 1'b1;
                         gate_meta_is32  = (dtype == 4'd12);
                         gate_meta_isint = 1'b0;
+                        gate_meta_pcnt  = d_hi[4:0];
                     end
 
                     SEGLD_RING_CHK: begin
@@ -750,7 +751,7 @@ module p55c_sys_exec
                     SEGLD_IO_CHK: begin
                         if (!pe || (!vm && cpl <= iopl)) begin
                             uzf = 1'b1;
-                        end else if (!segs[SEG_TR].usable || segs[SEG_TR].limit < 32'd103) begin
+                        end else if (!segs[SEG_TR].usable || !segs[SEG_TR].ar[3] || segs[SEG_TR].limit < 32'd103) begin
                             fault_valid = 1'b1;
                         end else begin
                             uzf = 1'b0;

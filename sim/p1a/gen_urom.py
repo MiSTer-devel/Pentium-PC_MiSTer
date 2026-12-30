@@ -759,28 +759,7 @@ def build_rom():
     u.emit(alu=ALU_SEG_LD, a=R_T0, b=R_T1, aux=SEGLD_CODE, imm=1, sz=SZ_32)
     u.emit(alu=ALU_PASS_A, a=R_T4, br=BR_ARCH_JMP, sz=SZ_32, end=1)
     u.label("fcall_ring_sw")
-    # Inter-privilege Call Gate: read new ESP/SS from current TSS (T3 = linear addr of TSS ESPn)
-    u.emit(alu=ALU_PASS_B, dst=R_T6, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=0, sz=SZ_32) # new ESP
-    u.emit(alu=ALU_PASS_B, dst=R_T7, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=4, sz=SZ_16) # new SS sel
-    # Save old SS & ESP & CS
-    u.emit(alu=ALU_PASS_B, dst=R_T5, b=R_SEG_SEL, seg=SEG_SS) # old SS
-    u.emit(alu=ALU_PASS_A, dst=R_T3, a=R_ESP, sz=SZ_32)       # old ESP
-    # Install new CS (updates CPL to new_CPL!)
-    u.emit(alu=ALU_SEG_LD, a=R_T0, b=R_T1, aux=SEGLD_CODE, imm=3, sz=SZ_32) # imm=3: install CS + set CPL=CS.DPL, save old CS in T2!
-    # Load new SS descriptor from T7
-    u.emit(alu=ALU_PASS_A, dst=R_T2, a=R_T7, sz=SZ_16)
-    u.emit(alu=ALU_SEG_LD, dst=R_T0, a=R_T2, aux=SEGLD_DESC_ADDR, imm=3, sz=SZ_32) # imm=3: #TS on bad TSS SS
-    u.emit(alu=ALU_PASS_B, dst=R_T1, a=R_T0, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=4, sz=SZ_32)
-    u.emit(alu=ALU_PASS_B, dst=R_T0, a=R_T0, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=0, sz=SZ_32)
-    u.emit(alu=ALU_SEG_LD, a=R_T0, b=R_T1, seg=SEG_SS, aux=SEGLD_DATA, imm=1) # imm=1: force SS
-    u.emit(alu=ALU_PASS_A, dst=R_ESP, a=R_T6, sz=SZ_32)
-    # Push old SS, old ESP, old CS (saved in SYS_EXC_ERR temp!), NEXT_EIP
-    u.emit(alu=ALU_PASS_B, b=R_T5, seg=SEG_SS, mem=MEM_WR_SEG, agu=AGU_PUSH, aux=10)
-    u.emit(alu=ALU_PASS_B, b=R_T3, seg=SEG_SS, mem=MEM_WR_SEG, agu=AGU_PUSH, aux=10)
-    u.emit(alu=ALU_SYS_RD, dst=R_T5, imm=SYS_INST_META, aux=4, sz=SZ_16) # old CS saved by SEGLD_CODE imm=3
-    u.emit(alu=ALU_PASS_B, b=R_T5, seg=SEG_SS, mem=MEM_WR_SEG, agu=AGU_PUSH, aux=10)
-    u.emit(alu=ALU_PASS_B, b=R_NEXT_EIP, seg=SEG_SS, mem=MEM_WR_SEG, agu=AGU_PUSH, aux=10)
-    u.emit(alu=ALU_PASS_A, a=R_T4, br=BR_ARCH_JMP, sz=SZ_32, end=1)
+    u.emit(br=BR_UBR_ALW, tgt="fcall_ring_sw_tail")
     u.label("fcall_tgate")
     u.emit(alu=ALU_SHR, dst=R_T2, a=R_T0, b=R_UIMM, imm=16, sz=SZ_32)
     u.emit(alu=ALU_SEG_LD, dst=R_T3, a=R_T2, aux=SEGLD_DESC_ADDR, imm=2, sz=SZ_32)
@@ -903,8 +882,8 @@ def build_rom():
     u.emit(alu=ALU_PASS_A, a=R_T4, br=BR_ARCH_JMP, sz=SZ_32, end=1)
     # Ring switch (or V86 -> Ring 0) IDT delivery!
     u.label("exc_ring_sw")
-    u.emit(alu=ALU_PASS_B, dst=R_T6, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=0, sz=SZ_32) # new ESP
-    u.emit(alu=ALU_PASS_B, dst=R_T7, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=4, sz=SZ_16) # new SS sel
+    u.emit(br=BR_UBR_ALW, tgt="exc_tss_load")
+    u.label("exc_tss_got")
     u.emit(alu=ALU_PASS_B, dst=R_T5, b=R_SEG_SEL, seg=SEG_SS) # old SS
     u.emit(alu=ALU_PASS_A, dst=R_T3, a=R_ESP, sz=SZ_32)       # old ESP
     # Install new CS, update CPL, save old CS & old VM flag in meta regs!
@@ -1293,6 +1272,79 @@ def build_rom():
     u.emit(alu=ALU_PASS_A, dst=R_ESP, a=R_T6, sz=SZ_32)
     u.emit(alu=ALU_ADD, dst=R_ESP, a=R_ESP, b=R_INST_IMM, aux=11)
     u.emit(alu=ALU_PASS_A, a=R_T4, br=BR_ARCH_JMP, end=1)
+
+    # Inter-privilege IDT ring-switch 32-bit vs 16-bit TSS SSn:ESPn/SPn load
+    u.label("exc_tss_load")
+    u.emit(alu=ALU_SYS_RD, dst=R_T5, imm=SYS_TR_AR, sz=SZ_32)
+    u.emit(alu=ALU_AND, a=R_T5, b=R_UIMM, imm=8, fl=FL_U, sz=SZ_32)
+    u.emit(br=BR_UBR_Z, tgt="exc_tss16")
+    u.emit(alu=ALU_PASS_B, dst=R_T6, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=0, sz=SZ_32)
+    u.emit(alu=ALU_PASS_B, dst=R_T7, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=4, sz=SZ_16)
+    u.emit(br=BR_UBR_ALW, tgt="exc_tss_got")
+    u.label("exc_tss16")
+    u.emit(alu=ALU_PASS_B, dst=R_T6, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=0, sz=SZ_16)
+    u.emit(alu=ALU_PASS_B, dst=R_T7, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=2, sz=SZ_16)
+    u.emit(br=BR_UBR_ALW, tgt="exc_tss_got")
+
+    # Inter-privilege Call Gate ring switch (32-bit or 16-bit TSS + 0..31 param copy)
+    u.label("fcall_ring_sw_tail")
+    u.emit(alu=ALU_SYS_RD, dst=R_T5, imm=SYS_TR_AR, sz=SZ_32)
+    u.emit(alu=ALU_AND, a=R_T5, b=R_UIMM, imm=8, fl=FL_U, sz=SZ_32)
+    u.emit(br=BR_UBR_Z, tgt="fcall_tss16")
+    u.emit(alu=ALU_PASS_B, dst=R_T6, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=0, sz=SZ_32)
+    u.emit(alu=ALU_PASS_B, dst=R_T7, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=4, sz=SZ_16)
+    u.emit(br=BR_UBR_ALW, tgt="fcall_tss_got")
+    u.label("fcall_tss16")
+    u.emit(alu=ALU_PASS_B, dst=R_T6, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=0, sz=SZ_16)
+    u.emit(alu=ALU_PASS_B, dst=R_T7, a=R_T3, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=2, sz=SZ_16)
+    u.label("fcall_tss_got")
+    u.emit(alu=ALU_PASS_B, dst=R_T5, b=R_SEG_SEL, seg=SEG_SS)
+    u.emit(alu=ALU_PASS_A, dst=R_T3, a=R_ESP, sz=SZ_32)
+    u.emit(alu=ALU_SEG_LD, a=R_T0, b=R_T1, aux=SEGLD_CODE, imm=3, sz=SZ_32)
+    u.emit(alu=ALU_SYS_RD, dst=R_T0, imm=SYS_MODE_FLAGS, sz=SZ_32)
+    u.emit(alu=ALU_SHL, dst=R_T0, a=R_T0, b=R_UIMM, imm=16, sz=SZ_32)
+    u.emit(alu=ALU_OR, dst=R_T5, a=R_T5, b=R_T0, sz=SZ_32)
+    u.emit(alu=ALU_PASS_A, dst=R_T2, a=R_T7, sz=SZ_16)
+    u.emit(alu=ALU_PASS_B, dst=R_T7, b=R_SEG_BASE, seg=SEG_SS, sz=SZ_32)
+    u.emit(alu=ALU_SEG_LD, dst=R_T0, a=R_T2, aux=SEGLD_DESC_ADDR, imm=3, sz=SZ_32)
+    u.emit(alu=ALU_PASS_B, dst=R_T1, a=R_T0, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=4, sz=SZ_32)
+    u.emit(alu=ALU_PASS_B, dst=R_T0, a=R_T0, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=0, sz=SZ_32)
+    u.emit(alu=ALU_SEG_LD, a=R_T0, b=R_T1, seg=SEG_SS, aux=SEGLD_DATA, imm=1)
+    u.emit(alu=ALU_SHR, dst=R_T2, a=R_T5, b=R_UIMM, imm=16, sz=SZ_32)
+    u.emit(alu=ALU_MOVZX16, dst=R_T5, b=R_T5, sz=SZ_32)
+    u.emit(alu=ALU_PASS_A, dst=R_ESP, a=R_T6, sz=SZ_32)
+    u.emit(alu=ALU_PASS_B, b=R_T5, seg=SEG_SS, mem=MEM_WR_SEG, agu=AGU_PUSH, aux=10)
+    u.emit(alu=ALU_PASS_B, b=R_T3, seg=SEG_SS, mem=MEM_WR_SEG, agu=AGU_PUSH, aux=10)
+    u.emit(alu=ALU_SYS_RD, dst=R_T0, imm=SYS_INST_META, aux=5, fl=FL_U, sz=SZ_32)
+    u.emit(br=BR_UBR_Z, tgt="fcall_params_done")
+    u.emit(alu=ALU_XOR, dst=R_T5, a=R_T5, b=R_T5, sz=SZ_32)
+    u.emit(alu=ALU_SUB, dst=R_T5, a=R_T5, b=R_UIMM, imm=1, sz=SZ_32)
+    u.emit(alu=ALU_AND, a=R_T2, b=R_UIMM, imm=0x40, fl=FL_U, sz=SZ_32)
+    u.emit(br=BR_UBR_NZ, tgt="fcall_ss32")
+    u.emit(alu=ALU_SHR, dst=R_T5, a=R_T5, b=R_UIMM, imm=16, sz=SZ_32)
+    u.label("fcall_ss32")
+    u.emit(alu=ALU_PASS_A, dst=R_T1, a=R_T0, sz=SZ_32)
+    u.emit(alu=ALU_AND, dst=R_T0, a=R_T0, b=R_UIMM, imm=0x1F, sz=SZ_32)
+    u.emit(alu=ALU_SHL, dst=R_T0, a=R_T0, b=R_UIMM, imm=1, sz=SZ_32)
+    u.emit(alu=ALU_PASS_A, dst=R_T2, a=R_UIMM, imm=2, sz=SZ_32)
+    u.emit(alu=ALU_AND, a=R_T1, b=R_UIMM, imm=0x20, fl=FL_U, sz=SZ_32)
+    u.emit(br=BR_UBR_Z, tgt="fcall_param_lp")
+    u.emit(alu=ALU_PASS_A, dst=R_T2, a=R_UIMM, imm=4, sz=SZ_32)
+    u.emit(alu=ALU_SHL, dst=R_T0, a=R_T0, b=R_UIMM, imm=1, sz=SZ_32)
+    u.label("fcall_param_lp")
+    u.emit(alu=ALU_SUB, dst=R_T0, a=R_T0, b=R_T2, sz=SZ_32)
+    u.emit(alu=ALU_ADD, dst=R_T1, a=R_T3, b=R_T0, sz=SZ_32)
+    u.emit(alu=ALU_AND, dst=R_T1, a=R_T1, b=R_T5, sz=SZ_32)
+    u.emit(alu=ALU_ADD, dst=R_T1, a=R_T7, b=R_T1, sz=SZ_32)
+    u.emit(alu=ALU_PASS_B, dst=R_T6, a=R_T1, b=R_MEM, mem=MEM_RD_LIN, agu=AGU_A_IMM, imm=0, aux=10)
+    u.emit(alu=ALU_PASS_B, b=R_T6, seg=SEG_SS, mem=MEM_WR_SEG, agu=AGU_PUSH, aux=10)
+    u.emit(alu=ALU_CMP, a=R_T0, b=R_UIMM, imm=0, fl=FL_U, sz=SZ_32)
+    u.emit(br=BR_UBR_NZ, tgt="fcall_param_lp")
+    u.label("fcall_params_done")
+    u.emit(alu=ALU_SYS_RD, dst=R_T5, imm=SYS_INST_META, aux=4, sz=SZ_16)
+    u.emit(alu=ALU_PASS_B, b=R_T5, seg=SEG_SS, mem=MEM_WR_SEG, agu=AGU_PUSH, aux=10)
+    u.emit(alu=ALU_PASS_B, b=R_NEXT_EIP, seg=SEG_SS, mem=MEM_WR_SEG, agu=AGU_PUSH, aux=10)
+    u.emit(alu=ALU_PASS_A, a=R_T4, br=BR_ARCH_JMP, sz=SZ_32, end=1)
 
     u.resolve()
     return u.rom

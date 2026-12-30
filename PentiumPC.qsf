@@ -57,7 +57,7 @@ set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 1.51
 set_global_assignment -name ALLOW_ANY_RAM_SIZE_FOR_RECOGNITION OFF
 set_global_assignment -name AUTO_RESOURCE_SHARING ON
 set_global_assignment -name DSP_BLOCK_BALANCING "DSP BLOCKS"
-set_global_assignment -name SEED 8
+set_global_assignment -name SEED 87
 
 set_global_assignment -name VERILOG_MACRO "PENTIUM_VIDEO_ET6000=1"
 set_global_assignment -name VERILOG_MACRO "PENTIUM_ET6K_DEF_MHZ=80"
@@ -76,10 +76,6 @@ set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu"
 
 # P55C Integer Core (DOS_ULTIMATE=1: specific sub-wildcards first per Quartus 136024 rule)
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core"
-set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_muldiv:u_muldiv|*"
-set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|tsc_q*"
-set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|ctr0_q*"
-set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|ctr1_q*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|f1_eip_q*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|urom_active_q*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|uops_start_tf_q*"
@@ -93,7 +89,6 @@ set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentiu
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|m1_m2_q.esp_upd*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA" -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|*"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_alu:u_alu"
-set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_decode:u_decode"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_l1d:u_l1d"
 set_instance_assignment -name MUX_RESTRUCTURE OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_l1d:u_l1d"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|p55c_tlb_ptw:u_tlb_ptw"
@@ -111,11 +106,7 @@ set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_
 set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core"
 set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_core:u_p55c_core|*"
 
-# 5-DSP x87 FPU & MMX (DOS_ULTIMATE=1: SPEED regfile unpacked first, AREA + packing on rest)
-set_instance_assignment -name OPTIMIZATION_TECHNIQUE SPEED -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_regfile:u_regfile"
-set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_regfile:u_regfile"
-set_instance_assignment -name MUX_RESTRUCTURE AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_regfile:u_regfile"
-set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_regfile:u_regfile|*"
+# 5-DSP x87 FPU & MMX (DOS_ULTIMATE=1: AREA + resource sharing + carry-chain packing)
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_divsqrt:u_divsqrt|*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_trans:u_trans|*"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx"
@@ -131,7 +122,6 @@ set_instance_assignment -name AUTO_RESOURCE_SHARING ON -to "emu:emu|pentium_pc_t
 set_instance_assignment -name AUTO_RESOURCE_SHARING ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_trans:u_trans|*"
 set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_trans:u_trans"
 set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|fpu_trans:u_trans|*"
-set_instance_assignment -name MUX_RESTRUCTURE OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|p55c_fpu_mmx:u_p55c_fpu_mmx|mmx_alu:u_mmx"
 
 # 256 KB L2 Cache & 430TX/PIIX4 Chipset (direct L2->DDR3 + 1-cyc Host->ET6000 fastpath)
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|l2_cache:u_l2_cache"
@@ -146,7 +136,6 @@ set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_p
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|h_pci_mem_burst_q*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|h_isa_fallback_q*"
-set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|piix4_ide_bm:u_ide|lba*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|piix4_ide_bm:u_ide|*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|piix4_acpi_smb:u_acpi_smb|*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|piix4_dma_8237:u_dma8237|*"
@@ -154,7 +143,7 @@ set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAI
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|piix4_rtc_spd:u_rtc_spd|*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|chipset_bios_flash:u_flash|*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|*"
-set_instance_assignment -name AUTO_RESOURCE_SHARING OFF -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset"
+set_instance_assignment -name AUTO_RESOURCE_SHARING ON -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset"
 set_instance_assignment -name AUTO_RESOURCE_SHARING ON -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|*"
 set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset"
 set_instance_assignment -name MUX_RESTRUCTURE ON -to "emu:emu|pentium_pc_top:u_pentium_pc|chipset_430tx_piix4:u_chipset|*"
@@ -253,6 +242,9 @@ set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "ascal:ascal|o_
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "ascal:ascal|o_off*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "ascal:ascal|o_hpixs*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "ascal:ascal|o_vss*"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "ascal:ascal|o_hcpt*"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "ascal:ascal|o_heol*"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS AUTO -to "ascal:ascal|o_dir[0]*"
 set_instance_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA WITH CHAINS" -to "ascal:ascal|*"
 set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "shadowmask:HDMI_shadowmask"
 set_instance_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF -to "shadowmask:HDMI_shadowmask"

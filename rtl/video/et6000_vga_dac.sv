@@ -27,10 +27,9 @@ module et6000_vga_dac
     input  logic [7:0]     io_42_i,
     input  logic [7:0]     io_46_i,
     input  logic [7:0]     io_58_i,
-    input  logic [5:0]     spr_x_preset_i,
-    input  logic [5:0]     spr_y_preset_i,
-    input  logic [11:0]    spr_x_i,
-    input  logic [11:0]    spr_y_i,
+    input  logic           bar1_spr_wr_80,
+    input  logic           bar1_spr_wr_84,
+    input  logic [29:0]    bar1_spr_wdata,
 
     // Integrated CLKDAC indirect ports (IOBase / CFG + 0x67, 0x68, 0x69)
     input  logic           clkdac_valid,
@@ -153,24 +152,116 @@ module et6000_vga_dac
     assign vga_lut_g_data = vga_lut_g_q;
     assign vga_lut_b_data = vga_lut_b_q;
 
-    // 512 x 8 reset-free M10K indirect shadow RAM (still 1 physical M10K!):
+    // 1024 x 8 reset-free TDP M10K indirect shadow RAM + static POR/CLKDAC ROM (1 physical M10K):
     //   0x000..0x03F : CRTC CR00..CR3F
     //   0x040..0x047 : SEQ  SR00..SR07
     //   0x050..0x05F : GC   GR00..GR0F
     //   0x060..0x07F : ATTR AR00..AR1F
     //   0x080..0x0FF : W32p sprite / scratch shadow
     //   0x100..0x11F : Integrated CLKDAC DCLK0..7, MCLK & control registers
-    (* ramstyle = "M10K" *) logic [7:0] reg_shadow_ram [0:511];
+    //   0x200..0x31F : Static POR defaults (Port B read during reset sweep)
+    //   0x380..0x3FF : Static 32 x 21 CLKDAC NCO reciprocal table (Port B read)
+    function automatic logic [7:0] shd_por_default(input logic [8:0] idx);
+        case (idx)
+            9'h000: return 8'd95;
+            9'h001: return 8'd79;
+            9'h004: return 8'd82;
+            9'h005: return 8'h12;
+            9'h006: return 8'hBF;
+            9'h007: return 8'h1F;
+            9'h009: return 8'h4F;
+            9'h00A: return 8'h0D;
+            9'h00B: return 8'h0E;
+            9'h010: return 8'h9C;
+            9'h011: return 8'h9E;
+            9'h012: return 8'h8F;
+            9'h013: return 8'd40;
+            9'h014: return 8'h1F;
+            9'h017: return 8'hA3;
+            9'h018: return 8'hFF;
+            9'h032: return 8'h80;
+            9'h034: return 8'h08;
+            9'h036: return 8'h53;
+            9'h037: return 8'h83;
+            9'h040: return 8'h03;
+            9'h041: return 8'h21;
+            9'h042: return 8'h0F;
+            9'h044: return 8'h02;
+            9'h047: return 8'hBC;
+            9'h055: return 8'h10;
+            9'h056: return 8'h0E;
+            9'h057: return 8'h0F;
+            9'h058: return 8'hFF;
+            9'h070: return 8'h0C;
+            9'h072: return 8'h0F;
+            9'h073: return 8'h08;
+            9'h0EC: return 8'h70;
+            9'h0EF: return 8'h02;
+            9'h100: return 8'h7D; 9'h101: return 8'h67;
+            9'h102: return 8'h5D; 9'h103: return 8'h64;
+            9'h104: return 8'h56; 9'h105: return 8'h63;
+            9'h106: return 8'h36; 9'h107: return 8'h2A;
+            9'h108: return 8'h79; 9'h109: return 8'h49;
+            9'h10A: return 8'h6F; 9'h10B: return 8'h47;
+            9'h10C: return 8'h28; 9'h10D: return 8'h41;
+            9'h10E: return 8'h6B; 9'h10F: return 8'h44;
+            9'h113: return 8'h3F;
+            9'h114: return 8'h25; 9'h115: return 8'h21;
+            9'h11E: return 8'h10;
+            default: return (idx >= 9'h060 && idx <= 9'h06F) ? {4'd0, idx[3:0]} : 8'h00;
+        endcase
+    endfunction
+
+    function automatic logic [20:0] pll_k0_rom_fn(input logic [4:0] n);
+        case (n)
+            5'd0:  return 21'd1112064; 5'd1:  return 21'd741376;
+            5'd2:  return 21'd556032;  5'd3:  return 21'd444826;
+            5'd4:  return 21'd370688;  5'd5:  return 21'd317733;
+            5'd6:  return 21'd278016;  5'd7:  return 21'd247126;
+            5'd8:  return 21'd222413;  5'd9:  return 21'd202194;
+            5'd10: return 21'd185344;  5'd11: return 21'd171087;
+            5'd12: return 21'd158867;  5'd13: return 21'd148276;
+            5'd14: return 21'd139008;  5'd15: return 21'd130832;
+            5'd16: return 21'd123563;  5'd17: return 21'd117060;
+            5'd18: return 21'd111207;  5'd19: return 21'd105911;
+            5'd20: return 21'd101097;  5'd21: return 21'd96702;
+            5'd22: return 21'd92672;   5'd23: return 21'd88966;
+            5'd24: return 21'd85544;   5'd25: return 21'd82376;
+            5'd26: return 21'd79434;   5'd27: return 21'd76695;
+            5'd28: return 21'd74138;   5'd29: return 21'd71747;
+            5'd30: return 21'd69504;   default: return 21'd67398;
+        endcase
+    endfunction
+
+    (* ramstyle = "M10K, no_rw_check" *) logic [7:0] reg_shadow_ram [0:1023];
     logic       shd_init_done_q;
     logic [8:0] shd_init_idx_q;
     logic       shd_wr_en;
-    logic [8:0] shd_wr_addr, shd_rd_addr_comb, lat_shd_raddr_q, shd_m10k_raddr;
-    logic [7:0] shd_wr_data, shd_raw_q, shd_rd_q;
+    logic [8:0] shd_wr_addr, shd_rd_addr_comb, lat_shd_raddr_q, shd_m10k_raddr, shd_rom_addr;
+    logic [7:0] shd_wr_data, shd_raw_q, shd_rd_q, shd_rom_q;
+
+    initial begin
+        for (int i = 0; i < 1024; i = i + 1) reg_shadow_ram[i] = 8'h00;
+        for (int i = 0; i < 384; i = i + 1) begin
+            reg_shadow_ram[i]       = shd_por_default(i[8:0]);
+            reg_shadow_ram[512 + i] = shd_por_default(i[8:0]);
+        end
+        for (int n = 0; n < 32; n = n + 1) begin
+            logic [20:0] k0;
+            k0 = pll_k0_rom_fn(n[4:0]);
+            reg_shadow_ram[896 + (n * 4) + 0] = k0[7:0];
+            reg_shadow_ram[896 + (n * 4) + 1] = k0[15:8];
+            reg_shadow_ram[896 + (n * 4) + 2] = {3'd0, k0[20:16]};
+        end
+    end
+
+    wire [8:0] shd_a_addr = shd_wr_en ? shd_wr_addr : shd_m10k_raddr;
 
     always_ff @(posedge clk_cpu) begin
-        if (shd_wr_en) reg_shadow_ram[shd_wr_addr] <= shd_wr_data;
-        shd_raw_q <= reg_shadow_ram[shd_m10k_raddr];
+        if (shd_wr_en) reg_shadow_ram[{1'b0, shd_a_addr}] <= shd_wr_data;
+        shd_raw_q <= reg_shadow_ram[{1'b0, shd_a_addr}];
         shd_rd_q  <= shd_raw_q;
+        shd_rom_q <= reg_shadow_ram[{1'b1, shd_rom_addr}];
     end
 
     // -------------------------------------------------------------------------
@@ -189,8 +280,11 @@ module et6000_vga_dac
     logic [3:0] gc_idx_q;
     logic [4:0] attr_idx_q;
     logic       attr_pas_q, attr_ff_q;
-    logic [7:0] spr_217a_idx_q;
-    logic       spr_217b_en_q;
+    logic [7:0]  spr_217a_idx_q;
+    logic        spr_217b_en_q;
+    logic [11:0] spr_x_q, spr_y_q;
+    logic [5:0]  spr_x_preset_q, spr_y_preset_q;
+    logic [1:0]  spr_sub_256b_q;
 
     logic [5:0] sr01_q;        // Full SR01 [5:0] (bit5=screen_off, bit3=div2, bit0=dot8)
     logic [3:0] sr02_q;
@@ -244,9 +338,10 @@ module et6000_vga_dac
     logic [9:0]  pix_clk_step_q;
     logic        pix_clk_full_q;
     logic [1:0]  pll_rd_st_q;
-    logic        pll_prep_q, pll_mul_q, pll_apply_q;
+    logic [1:0]  pll_k_st_q;
+    logic        pll_mul_q, pll_apply_q;
     logic [6:0]  pll_m_lat_q;
-    logic [7:0]  pll_n_lat_q;
+    logic [6:0]  pll_n_lat_q;
     logic [7:0]  pll_m_val_q;
     logic [20:0] pll_k0_q;
     logic [2:0]  pll_sh_q;
@@ -254,34 +349,22 @@ module et6000_vga_dac
 
     wire [2:0]  active_clk_sel = {cr34_q[1], misc_q[3:2]};
     wire [7:0]  pll_m_val_w    = {1'b0, pll_m_lat_q} + 8'd2;
-    logic [20:0] pll_k0_w;
+    wire [4:0]  pll_n_cur_w    = (pll_rd_st_q == 2'd3) ? shd_raw_q[4:0] : pll_n_lat_q[4:0];
+    wire [1:0]  pll_k_idx_w    = (pll_k_st_q == 2'd1) ? 2'd1 : ((pll_k_st_q == 2'd2) ? 2'd2 : 2'd0);
 
-    always_comb begin
-        case (pll_n_lat_q[4:0])
-            5'd0:  pll_k0_w = 21'd1112064; 5'd1:  pll_k0_w = 21'd741376;
-            5'd2:  pll_k0_w = 21'd556032;  5'd3:  pll_k0_w = 21'd444826;
-            5'd4:  pll_k0_w = 21'd370688;  5'd5:  pll_k0_w = 21'd317733;
-            5'd6:  pll_k0_w = 21'd278016;  5'd7:  pll_k0_w = 21'd247126;
-            5'd8:  pll_k0_w = 21'd222413;  5'd9:  pll_k0_w = 21'd202194;
-            5'd10: pll_k0_w = 21'd185344;  5'd11: pll_k0_w = 21'd171087;
-            5'd12: pll_k0_w = 21'd158867;  5'd13: pll_k0_w = 21'd148276;
-            5'd14: pll_k0_w = 21'd139008;  5'd15: pll_k0_w = 21'd130832;
-            5'd16: pll_k0_w = 21'd123563;  5'd17: pll_k0_w = 21'd117060;
-            5'd18: pll_k0_w = 21'd111207;  5'd19: pll_k0_w = 21'd105911;
-            5'd20: pll_k0_w = 21'd101097;  5'd21: pll_k0_w = 21'd96702;
-            5'd22: pll_k0_w = 21'd92672;   5'd23: pll_k0_w = 21'd88966;
-            5'd24: pll_k0_w = 21'd85544;   5'd25: pll_k0_w = 21'd82376;
-            5'd26: pll_k0_w = 21'd79434;   5'd27: pll_k0_w = 21'd76695;
-            5'd28: pll_k0_w = 21'd74138;   5'd29: pll_k0_w = 21'd71747;
-            5'd30: pll_k0_w = 21'd69504;   default: pll_k0_w = 21'd67398;
-        endcase
-    end
+    assign shd_rom_addr = (rst || !shd_init_done_q)
+                          ? (rst ? 9'd0 : (shd_init_idx_q + 9'd1))
+                          : {2'b11, pll_n_cur_w, pll_k_idx_w};
 
     always_ff @(posedge clk_cpu) begin
-        if (pll_prep_q) begin
-            pll_m_val_q <= pll_m_val_w;
-            pll_k0_q    <= pll_k0_w;
-            pll_sh_q    <= {1'b0, pll_n_lat_q[6:5]} + {2'd0, sr01_q[3]};
+        if (pll_k_st_q == 2'd1) begin
+            pll_k0_q[7:0] <= shd_rom_q;
+            pll_m_val_q   <= pll_m_val_w;
+            pll_sh_q      <= {1'b0, pll_n_lat_q[6:5]} + {2'd0, sr01_q[3]};
+        end else if (pll_k_st_q == 2'd2) begin
+            pll_k0_q[15:8] <= shd_rom_q;
+        end else if (pll_k_st_q == 2'd3) begin
+            pll_k0_q[20:16] <= shd_rom_q[4:0];
         end
         if (pll_mul_q) begin
             pll_prod_q <= pll_m_val_q * pll_k0_q;
@@ -307,60 +390,6 @@ module et6000_vga_dac
 
     function automatic logic [7:0] dac_scale_out(input logic [7:0] v, input logic mode8);
         return mode8 ? v : {2'b00, v[7:2]};
-    endfunction
-
-    function automatic logic [7:0] shd_por_default(input logic [8:0] idx);
-        case (idx)
-            // CRTC defaults (Mode 03h + ET6000 4 MB MDRAM straps)
-            9'h000: return 8'd95;
-            9'h001: return 8'd79;
-            9'h004: return 8'd82;
-            9'h005: return 8'h12;
-            9'h006: return 8'hBF;
-            9'h007: return 8'h1F;
-            9'h009: return 8'h4F;
-            9'h00A: return 8'h0D;
-            9'h00B: return 8'h0E;
-            9'h010: return 8'h9C;
-            9'h011: return 8'h9E;
-            9'h012: return 8'h8F;
-            9'h013: return 8'd40;
-            9'h014: return 8'h1F;
-            9'h017: return 8'hA3;
-            9'h018: return 8'hFF;
-            9'h032: return 8'h80;
-            9'h034: return 8'h08;
-            9'h036: return 8'h53;
-            9'h037: return 8'h83;
-            // SEQ defaults (0x40..0x47)
-            9'h040: return 8'h03;
-            9'h041: return 8'h21;
-            9'h042: return 8'h0F;
-            9'h044: return 8'h02;
-            9'h047: return 8'hBC;
-            // GC defaults (0x50..0x58)
-            9'h055: return 8'h10;
-            9'h056: return 8'h0E;
-            9'h057: return 8'h0F;
-            9'h058: return 8'hFF;
-            // ATTR defaults (0x60..0x77)
-            9'h070: return 8'h0C;
-            9'h072: return 8'h0F;
-            9'h073: return 8'h08;
-            // Integrated CLKDAC defaults (0x100..0x11F)
-            9'h100: return 8'h7D; 9'h101: return 8'h67; // DCLK0 25.25 MHz
-            9'h102: return 8'h5D; 9'h103: return 8'h64; // DCLK1 28.34 MHz
-            9'h104: return 8'h56; 9'h105: return 8'h63; // DCLK2 31.50 MHz
-            9'h106: return 8'h36; 9'h107: return 8'h2A; // DCLK3 40.09 MHz
-            9'h108: return 8'h79; 9'h109: return 8'h49; // DCLK4 40.03 MHz
-            9'h10A: return 8'h6F; 9'h10B: return 8'h47; // DCLK5 44.94 MHz
-            9'h10C: return 8'h28; 9'h10D: return 8'h41; // DCLK6 50.11 MHz
-            9'h10E: return 8'h6B; 9'h10F: return 8'h44; // DCLK7 65.03 MHz
-            9'h113: return 8'h3F;                       // 0x09 byte 1: white sprite C1
-            9'h114: return 8'h25; 9'h115: return 8'h21; // 0x0A MCLK 93.07 MHz
-            9'h11E: return 8'h10;                       // 0x0F CLKDAC ID
-            default: return (idx >= 9'h060 && idx <= 9'h06F) ? {4'd0, idx[3:0]} : 8'h00;
-        endcase
     endfunction
 
     wire       clkdac_has_pair = !clkdac_idx_q[3] || (clkdac_idx_q == 4'h9) || (clkdac_idx_q == 4'hA);
@@ -419,7 +448,7 @@ module et6000_vga_dac
         if (!shd_init_done_q) begin
             shd_wr_en   = 1'b1;
             shd_wr_addr = shd_init_idx_q;
-            shd_wr_data = shd_por_default(shd_init_idx_q);
+            shd_wr_data = shd_rom_q;
         end else if (wr_fire_base && clkdac_valid && clkdac_we) begin
             if ((clkdac_reg == 2'd2) && clkdac_shd_we_ok) begin
                 shd_wr_en   = 1'b1;
@@ -440,7 +469,12 @@ module et6000_vga_dac
                         end
                     end
                 end
-                7'h3B: shd_wr_en = 1'b1;
+                7'h3B: begin
+                    shd_wr_en = 1'b1;
+                    if (spr_217a_idx_q == 8'hEC) begin
+                        shd_wr_data = {4'h7, vga_io_wdata[3:0]};
+                    end
+                end
                 default: shd_wr_en = 1'b0;
             endcase
         end
@@ -470,7 +504,7 @@ module et6000_vga_dac
     assign clkdac_rdata   = rd_mux_val;
     assign vga_io_ready   = shd_init_done_q && (vga_io_we ? 1'b1 : ((io_rd_st_q == 2'd2) && !io_rd_is_clkdac_q));
     assign clkdac_ready   = shd_init_done_q && (clkdac_we ? 1'b1 : ((io_rd_st_q == 2'd2) &&  io_rd_is_clkdac_q));
-    assign fast_3da_rdata = {4'd0, disp_vsync_cpu, 2'b00, ~disp_de_cpu};
+    assign fast_3da_rdata = {4'd0, disp_vsync_cpu, 1'b0, ~disp_de_cpu, ~disp_de_cpu};
 
     // -------------------------------------------------------------------------
     // Main VGA, Tseng Extended & CLKDAC Register Sequential Block
@@ -498,6 +532,11 @@ module et6000_vga_dac
             attr_ff_q         <= 1'b0;
             spr_217a_idx_q    <= 8'h00;
             spr_217b_en_q     <= 1'b0;
+            spr_x_q           <= 12'd0;
+            spr_y_q           <= 12'd0;
+            spr_x_preset_q    <= 6'd0;
+            spr_y_preset_q    <= 6'd0;
+            spr_sub_256b_q    <= 2'b00;
 
             sr01_q            <= 6'h21; // screen_off=1 until BIOS enables display
             sr02_q            <= 4'hF;
@@ -569,7 +608,7 @@ module et6000_vga_dac
             pix_clk_step_q    <= 10'd239;
             pix_clk_full_q    <= 1'b0;
             pll_rd_st_q       <= 2'd0;
-            pll_prep_q        <= 1'b0;
+            pll_k_st_q        <= 2'd0;
             pll_mul_q         <= 1'b0;
             pll_apply_q       <= 1'b0;
 
@@ -594,7 +633,7 @@ module et6000_vga_dac
 
             // Registered 1-DSP reciprocal multiply for programmable CLKDAC NCO
             if (pll_rd_st_q != 2'd0) begin
-                pll_prep_q  <= 1'b0;
+                pll_k_st_q  <= 2'd0;
                 pll_mul_q   <= 1'b0;
                 pll_apply_q <= 1'b0;
                 if (io_busy) begin
@@ -605,13 +644,17 @@ module et6000_vga_dac
                     pll_m_lat_q <= shd_raw_q[6:0];
                     pll_rd_st_q <= 2'd3;
                 end else begin
-                    pll_n_lat_q <= shd_raw_q;
-                    pll_prep_q  <= 1'b1;
+                    pll_n_lat_q <= shd_raw_q[6:0];
+                    pll_k_st_q  <= 2'd1;
                     pll_rd_st_q <= 2'd0;
                 end
-            end else if (pll_prep_q) begin
-                pll_prep_q <= 1'b0;
-                pll_mul_q  <= 1'b1;
+            end else if (pll_k_st_q != 2'd0) begin
+                if (pll_k_st_q == 2'd3) begin
+                    pll_k_st_q <= 2'd0;
+                    pll_mul_q  <= 1'b1;
+                end else begin
+                    pll_k_st_q <= pll_k_st_q + 2'd1;
+                end
             end else if (pll_mul_q) begin
                 pll_mul_q   <= 1'b0;
                 pll_apply_q <= 1'b1;
@@ -636,6 +679,14 @@ module et6000_vga_dac
             end
 
             if (fast_3da_clr) attr_ff_q <= 1'b0;
+            if (bar1_spr_wr_80) begin
+                spr_x_preset_q <= bar1_spr_wdata[21:16];
+                spr_y_preset_q <= bar1_spr_wdata[29:24];
+            end
+            if (bar1_spr_wr_84) begin
+                spr_x_q <= bar1_spr_wdata[11:0];
+                spr_y_q <= bar1_spr_wdata[27:16];
+            end
 
             if (shd_init_done_q && (io_rd_st_q == 2'd1)) begin
                 io_rd_st_q <= 2'd2;
@@ -811,8 +862,14 @@ module et6000_vga_dac
                                         6'h0B: cr0b_q <= vga_io_wdata[4:0];
                                         6'h0C: cr0c_q <= vga_io_wdata;
                                         6'h0D: cr0d_q <= vga_io_wdata;
-                                        6'h0E: cr0e_q <= vga_io_wdata;
-                                        6'h0F: cr0f_q <= vga_io_wdata;
+                                        6'h0E: begin
+                                            cr0e_q         <= vga_io_wdata;
+                                            spr_sub_256b_q <= 2'b00;
+                                        end
+                                        6'h0F: begin
+                                            cr0f_q         <= vga_io_wdata;
+                                            spr_sub_256b_q <= 2'b00;
+                                        end
                                         6'h10: cr10_q <= vga_io_wdata;
                                         6'h11: cr11_q <= vga_io_wdata;
                                         6'h12: cr12_q <= vga_io_wdata;
@@ -831,9 +888,23 @@ module et6000_vga_dac
                                     endcase
                                 end
                             end
-                            // 0x217A / 0x217B: Legacy W32p sprite alias
+                            // 0x217A / 0x217B: W32p CRTCB / Sprite registers (0xE0..0xF7)
                             7'h3A: spr_217a_idx_q <= vga_io_wdata;
-                            7'h3B: if (spr_217a_idx_q == 8'hF7) spr_217b_en_q <= vga_io_wdata[7];
+                            7'h3B: begin
+                                case (spr_217a_idx_q)
+                                    8'hE0: spr_x_q[7:0]   <= vga_io_wdata;
+                                    8'hE1: spr_x_q[11:8]  <= {1'b0, vga_io_wdata[2:0]};
+                                    8'hE2: spr_x_preset_q <= vga_io_wdata[5:0];
+                                    8'hE4: spr_y_q[7:0]   <= vga_io_wdata;
+                                    8'hE5: spr_y_q[11:8]  <= {1'b0, vga_io_wdata[2:0]};
+                                    8'hE6: spr_y_preset_q <= vga_io_wdata[5:0];
+                                    8'hE8: spr_sub_256b_q <= vga_io_wdata[7:6];
+                                    8'hE9: cr0f_q         <= vga_io_wdata;
+                                    8'hEA: cr0e_q[3:0]    <= vga_io_wdata[3:0];
+                                    8'hF7: spr_217b_en_q  <= vga_io_wdata[7];
+                                    default: ;
+                                endcase
+                            end
                             default: ;
                         endcase
                     end else begin
@@ -864,7 +935,7 @@ module et6000_vga_dac
                             7'h0A, 7'h2A: begin
                                 if (vga_io_port[5] == misc_q[0]) begin
                                     attr_ff_q   <= 1'b0;
-                                    io_rd_imm_q <= {4'd0, disp_vsync_cpu, 2'b00, ~disp_de_cpu};
+                                    io_rd_imm_q <= {4'd0, disp_vsync_cpu, 1'b0, ~disp_de_cpu, ~disp_de_cpu};
                                 end else begin
                                     io_rd_imm_q <= 8'hFF;
                                 end
@@ -1166,7 +1237,43 @@ module et6000_vga_dac
     always_ff @(posedge clk_cpu) begin
         scan_cfg_q <= scan_cfg_c;
     end
-    assign scan_cfg = scan_cfg_q;
+
+    // Drive direct 1:1 register fields straight from their primary *_q FFs to avoid
+    // 130+ redundant 2nd-stage shift-register FFs while keeping all computed fields registered.
+    always_comb begin
+        scan_cfg                 = scan_cfg_q;
+        scan_cfg.byte_addr_mode  = cr17_q[6];
+        scan_cfg.plane_enable    = ar12_q;
+        scan_cfg.screen_off      = sr01_q[5];
+        scan_cfg.dot8_mode       = sr01_q[0];
+        scan_cfg.double_scan     = cr09_q[7];
+        scan_cfg.interlace_en    = cr35_q[7];
+        scan_cfg.line_gfx_en     = ar10_q[2];
+        scan_cfg.blink_en        = ar10_q[3];
+        scan_cfg.ppm_en          = ar10_q[5];
+        scan_cfg.hsync_pol       = misc_q[6];
+        scan_cfg.vsync_pol       = misc_q[7];
+        scan_cfg.dpms_hs_off     = cr34_q[0];
+        scan_cfg.dpms_vs_off     = cr34_q[5];
+        scan_cfg.char_max_scan   = cr09_q[4:0];
+        scan_cfg.preset_row_scan = cr08_q[4:0];
+        scan_cfg.byte_pan        = cr08_q[6:5];
+        scan_cfg.pel_pan         = ar13_q;
+        scan_cfg.start_addr      = {cr33_q[3:0], cr0c_q, cr0d_q};
+        scan_cfg.pitch_units     = {cr3f_q[6], cr3f_q[7], cr13_q};
+        scan_cfg.text_cur_pos    = {cr0e_q, cr0f_q};
+        scan_cfg.text_cur_start  = cr0a_q[4:0];
+        scan_cfg.text_cur_end    = cr0b_q;
+        scan_cfg.pix_clk_full    = pix_clk_full_q;
+        scan_cfg.pix_clk_step    = pix_clk_step_q;
+        scan_cfg.pix_mask        = dac_pixmask_q;
+        scan_cfg.color_sel       = ar14_q;
+        scan_cfg.pal_p54s        = ar10_q[7];
+        scan_cfg.spr_y_preset    = spr_y_preset_q;
+        scan_cfg.spr_y           = spr_y_q;
+        scan_cfg.spr_col0_rgb    = exp_spr_rgb(clkdac_spr_c0_q);
+        scan_cfg.spr_col1_rgb    = exp_spr_rgb(clkdac_spr_c1_q);
+    end
 
     always_comb begin
         logic [9:0]  htot_c, hdisp_c, hss_c, hse_c;
@@ -1260,7 +1367,6 @@ module et6000_vga_dac
         scan_cfg_c.text_cur_pos   = {cr0e_q, cr0f_q};
         scan_cfg_c.text_cur_start = cr0a_q[4:0];
         scan_cfg_c.text_cur_end   = cr0b_q;
-        scan_cfg_c.text_cur_dis   = cr0a_q[5] || io_46_i[0] || spr_217b_en_q;
 
         scan_cfg_c.pix_clk_full   = pix_clk_full_q;
         scan_cfg_c.pix_clk_step   = pix_clk_step_q;
@@ -1268,22 +1374,42 @@ module et6000_vga_dac
         scan_cfg_c.color_sel      = ar14_q;
         scan_cfg_c.pal_p54s       = ar10_q[7];
 
-        scan_cfg_c.spr_en         = io_46_i[0] || spr_217b_en_q;
-        scan_cfg_c.spr_base_1kb   = {cr0e_q[3:0], cr0f_q};
-        scan_cfg_c.spr_x_preset   = spr_x_preset_i;
-        scan_cfg_c.spr_y_preset   = spr_y_preset_i;
-        scan_cfg_c.spr_x          = spr_x_i;
-        scan_cfg_c.spr_y          = spr_y_i;
+        begin
+            logic svga_spr_ok, use_w32_spr, w32_spr_16bpp;
+            svga_spr_ok   = (scan_cfg_c.scan_fmt >= ET6K_SCAN_LIN8);
+            use_w32_spr   = !io_46_i[0] && spr_217b_en_q && svga_spr_ok;
+            w32_spr_16bpp = use_w32_spr &&
+                            ((scan_cfg_c.scan_fmt == ET6K_SCAN_1555) || (scan_cfg_c.scan_fmt == ET6K_SCAN_565));
+
+            scan_cfg_c.spr_en        = (io_46_i[0] || spr_217b_en_q) && svga_spr_ok;
+            scan_cfg_c.text_cur_dis  = cr0a_q[5] || scan_cfg_c.spr_en;
+            scan_cfg_c.spr_x_dbl     = w32_spr_16bpp;
+            scan_cfg_c.spr_base_256b = {cr0e_q[3:0], cr0f_q, (use_w32_spr ? spr_sub_256b_q : 2'b00)};
+            scan_cfg_c.spr_x_preset  = w32_spr_16bpp ? {1'b0, spr_x_preset_q[5:1]} : spr_x_preset_q;
+            scan_cfg_c.spr_y_preset  = spr_y_preset_q;
+            scan_cfg_c.spr_x         = w32_spr_16bpp ? {1'b0, spr_x_q[11:1]} : spr_x_q;
+            scan_cfg_c.spr_y         = spr_y_q;
+        end
         scan_cfg_c.spr_col0_rgb   = exp_spr_rgb(clkdac_spr_c0_q);
         scan_cfg_c.spr_col1_rgb   = exp_spr_rgb(clkdac_spr_c1_q);
 
         // Suppress unused-signal warnings on shadow-only control bits
         if (&{1'b0, pci_ce, io_40_i, io_42_i, io_46_i[7:1], io_58_i[7:2],
+              bar1_spr_wdata[15:12], bar1_spr_wdata[23:22],
               sr01_q[4], sr01_q[2:1], sr07_q[4], gr05_q[2], gr06_q[1],
               ar10_q[4], ar10_q[1], ar16_q[6], cr09_q[5], cr11_q[6], cr17_q[7], cr17_q[5:2],
               cr34_q[4:2], cr35_q[6:5], cr35_q[0], cr36_q[7:5], cr36_q[2:0], cr3f_q[5], cr3f_q[3:2],
               hidden_dac_cmd_q[4:2], hidden_dac_cmd_q[0], spr_217a_idx_q[7],
-              vm_baddr_c[1:0]}) begin
+              vm_baddr_c[1:0],
+              scan_cfg_q.byte_addr_mode, scan_cfg_q.plane_enable, scan_cfg_q.screen_off,
+              scan_cfg_q.dot8_mode, scan_cfg_q.double_scan, scan_cfg_q.interlace_en,
+              scan_cfg_q.line_gfx_en, scan_cfg_q.blink_en, scan_cfg_q.ppm_en,
+              scan_cfg_q.hsync_pol, scan_cfg_q.vsync_pol, scan_cfg_q.dpms_hs_off, scan_cfg_q.dpms_vs_off,
+              scan_cfg_q.char_max_scan, scan_cfg_q.preset_row_scan, scan_cfg_q.byte_pan, scan_cfg_q.pel_pan,
+              scan_cfg_q.start_addr, scan_cfg_q.pitch_units, scan_cfg_q.text_cur_pos,
+              scan_cfg_q.text_cur_start, scan_cfg_q.text_cur_end, scan_cfg_q.pix_clk_full,
+              scan_cfg_q.pix_clk_step, scan_cfg_q.pix_mask, scan_cfg_q.color_sel, scan_cfg_q.pal_p54s,
+              scan_cfg_q.spr_y_preset, scan_cfg_q.spr_y, scan_cfg_q.spr_col0_rgb, scan_cfg_q.spr_col1_rgb}) begin
         end
     end
 

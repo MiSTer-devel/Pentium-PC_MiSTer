@@ -2202,9 +2202,110 @@ t12_jemm_finished:
     movl %eax, %cr0
 
     PASS 12
+
+    /* =========================================================================
+     * TEST 13: 80286 16-Bit TSS Ring-Switch (SP0@+2, SS0@+4) & Call Gate param_cnt
+     *          (16-bit 0-word & 5-word RETF/IRET + 16-bit IDT Gate + 32-bit 3-dword)
+     * ========================================================================= */
+    lgdt gdt_desc                   /* Reload GDT limit covering 0x88..0xBF */
+
+    /* Populate 44-byte 16-bit TSS at 0x0002D800: SP0=0x30A8@+2, SS0=0x0090@+4, +6..+43=0 */
+    movl $0x0002D800, %edi
+    xorl %eax, %eax
+    movl $16, %ecx
+    cld
+    rep stosl
+    movw $0x30A8, (0x0002D800 + 2)  /* SP0 */
+    movw $0x0090, (0x0002D800 + 4)  /* SS0 (Ring-0 16b stack @ 0x0002E000); +6 (SP1) stays 0! */
+
+    /* Install IDT vector 0x41 (16-bit DPL=3 Int Gate 0xE600 -> 0x58:t13_isr_int41_16)
+     * and IDT vector 0x42 (32-bit DPL=3 Int Gate 0xEE00 -> 0x08:t13_isr_int42) */
+    movw $t13_isr_int41_16, (0x00022000 + 0x41 * 8 + 0)
+    movw $0x0058,           (0x00022000 + 0x41 * 8 + 2)
+    movw $0xE600,           (0x00022000 + 0x41 * 8 + 4)
+    movw $0x0000,           (0x00022000 + 0x41 * 8 + 6)
+
+    movl $(t13_isr_int42), %eax
+    movw %ax,               (0x00022000 + 0x42 * 8 + 0)
+    movw $0x0008,           (0x00022000 + 0x42 * 8 + 2)
+    movw $0xEE00,           (0x00022000 + 0x42 * 8 + 4)
+    shrl $16, %eax
+    movw %ax,               (0x00022000 + 0x42 * 8 + 6)
+
+    movl $0, t13_step_mask
+    andl $0xFFFFFDFF, gdt_table + 0x88 + 4
+    movw $0x0088, %ax
+    ltr  %ax
+
+    /* Drop from Ring-0 32-bit into Ring-3 16-bit (CS=0x9B, SS=0x63, SP=0x3000, IOPL=3) */
+    pushl $0x00000063
+    pushl $0x00003000
+    pushl $0x00003002
+    pushl $0x0000009B
+    pushl $t13_r3_16_entry
+    iretl
+
+t13_back_to_r0_32:
+    movw $0x0010, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    movl $0x0001F000, %esp
+
+    /* Restore 32-bit TSS1 (0x38) and test 32-bit Call Gate 0xBB (param_cnt = 3 dwords) from Ring-3 32-bit */
+    andl $0xFFFFFDFF, gdt_table + 0x38 + 4
+    movw $0x0038, %ax
+    ltr  %ax
+    movl $0x0001D000, (0x00024000 + 4)
+    movw $0x0010,     (0x00024000 + 8)
+
+    pushl $0x00000033
+    pushl $0x0001B000
+    pushl $0x00003002
+    pushl $0x0000001B
+    pushl $t13_r3_32_entry
+    iretl
+
+t13_r3_32_entry:
+    movw $0x0033, %ax
+    movw %ax, %ds
+    pushl $0xCAFE0001
+    pushl $0xCAFE0002
+    pushl $0xCAFE0003
+    lcall $0x00BB, $0x00000000      /* 32b Call Gate param_cnt=3 -> lretl $12 pops all 3 dwords */
+    cmpl $0x0001B000, %esp
+    jne fail_t13
+    cmpl $0x24670006, %eax
+    jne fail_t13
+    int $0x42                       /* Exit Ring 3 -> Ring 0 t13_done_r0 */
+
+t13_cg32_p3_ret:
+    /* Ring-0 32b stack: [0]=old_EIP, [4]=old_CS, [8]=arg3(0xCAFE0003), [12]=arg2, [16]=arg1, [20]=old_ESP, [24]=old_SS */
+    cmpl $0xCAFE0003, 8(%esp)
+    jne fail_t13
+    cmpl $0xCAFE0002, 12(%esp)
+    jne fail_t13
+    cmpl $0xCAFE0001, 16(%esp)
+    jne fail_t13
+    movl $0x24670006, %eax
+    lretl $12
+
+t13_isr_int42:
+    movw $0x0010, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    movl $0x0001F000, %esp
+    cmpl $0x0F, t13_step_mask
+    jne fail_t13
+
+    PASS 13
     /* Signal all tests complete! */
     PASS 0xFFFF
 4:  jmp 4b
+
+fail_t13:
+    FAIL 0x000D
 
 fail_t12:
     FAIL 0x000C
@@ -2224,6 +2325,127 @@ t12_code16_on_ss32:
 
 t12_code16_retf_8000:
     lret $0x8000
+
+/* Test 13 16-bit Ring-3 & Ring-0 handlers (16-bit TSS 0x88, Ring-0 SS0=0x90:0x30A8) */
+t13_r3_16_entry:
+    movw $0x0033, %ax
+    movw %ax, %ds                   /* Flat 4 GB DPL=3 data seg to record t13_step_mask */
+    xorw %cx, %cx
+
+    /* (A) 16-bit Call Gate 0xA3 (param_cnt = 0) */
+    lcall $0x00A3, $0x0000
+    cmpw $0x3000, %sp
+    jne t13_fail16
+
+    /* (B) 16-bit Call Gate 0xAB (param_cnt = 5 words = 10 B) + lret $10 */
+    pushw $0x1111
+    pushw $0x2222
+    pushw $0x3333
+    pushw $0x4444
+    pushw $0x5555
+    cmpw $0x2FF6, %sp
+    jne t13_fail16
+    lcall $0x00AB, $0x0000
+    cmpw $0x3000, %sp               /* lret $10 popped all 5 words from outer Ring-3 stack! */
+    jne t13_fail16
+    cmpw $0x9999, %ax
+    jne t13_fail16
+
+    /* (C) 16-bit Call Gate 0xB3 (param_cnt = 5 words: [IP, CS, FLAGS, SP, SS]) + ADD SP,4; IRET */
+    pushw $0x0063                   /* word[4]: target outer SS */
+    pushw $0x2FE0                   /* word[3]: target outer SP */
+    pushw $0x3002                   /* word[2]: target FLAGS (IOPL=3) */
+    pushw $0x009B                   /* word[1]: target CS (RPL=3) */
+    pushw $t13_after_iret_emul      /* word[0]: target IP */
+    lcall $0x00B3, $0x0000
+t13_fail16:
+    FAIL 0x00D1
+
+t13_after_iret_emul:
+    cmpw $0x2FE0, %sp
+    jne t13_fail16
+    movw $0x3000, %sp
+    addr32 orl $0x04, t13_step_mask
+
+    /* (D) Software INT $0x41 from CPL=3 through 16-bit Interrupt Gate onto 16-bit TSS SS0:SP0 */
+    int $0x41
+    cmpw $0x3000, %sp
+    jne t13_fail16
+
+    /* Return to Ring-0 32-bit via 0xA3 helper with CX=1 */
+    movw $1, %cx
+    lcall $0x00A3, $0x0000
+    jmp t13_fail16
+
+t13_cg16_p0:
+    /* Ring-0 16b (CS=0x58, SS=0x90, SP=0x30A8 - 8 = 0x30A0) */
+    cmpw $0x30A0, %sp
+    jne t13_fail16
+    movw %ss, %ax
+    cmpw $0x0090, %ax
+    jne t13_fail16
+    cmpw $1, %cx
+    je t13_exit_to_32
+    pushw %ds
+    movw $0x0010, %ax
+    movw %ax, %ds
+    addr32 orl $0x01, t13_step_mask
+    popw %ds
+    lret
+
+t13_exit_to_32:
+    ljmpl $0x0008, $t13_back_to_r0_32
+
+t13_cg16_p5_ret:
+    /* Ring-0 16b stack: SP = 0x30A8 - 18 = 0x3096:
+     * [SP+0]=old_IP, [SP+2]=old_CS(0x9B), [SP+4]=0x5555, [SP+6]=0x4444, [SP+8]=0x3333,
+     * [SP+10]=0x2222, [SP+12]=0x1111, [SP+14]=old_SP(0x2FF6), [SP+16]=old_SS(0x63) */
+    cmpw $0x3096, %sp
+    jne t13_fail16
+    pushw %bp
+    movw %sp, %bp
+    cmpw $0x5555, 6(%bp)
+    jne t13_fail16
+    cmpw $0x4444, 8(%bp)
+    jne t13_fail16
+    cmpw $0x3333, 10(%bp)
+    jne t13_fail16
+    cmpw $0x2222, 12(%bp)
+    jne t13_fail16
+    cmpw $0x1111, 14(%bp)
+    jne t13_fail16
+    cmpw $0x2FF6, 16(%bp)
+    jne t13_fail16
+    cmpw $0x0063, 18(%bp)
+    jne t13_fail16
+    pushw %ds
+    movw $0x0010, %ax
+    movw %ax, %ds
+    addr32 orl $0x02, t13_step_mask
+    popw %ds
+    popw %bp
+    movw $0x9999, %ax
+    lret $10
+
+t13_cg16_p5_iret:
+    addw $4, %sp
+    iret
+
+t13_isr_int41_16:
+    /* 16-bit Interrupt Gate from CPL=3 onto 16-bit TSS SS0:SP0 (0x90:0x30A8 - 10 = 0x309E) */
+    cmpw $0x309E, %sp
+    jne t13_fail16
+    pushw %ax
+    pushw %ds
+    movw %ss, %ax
+    cmpw $0x0090, %ax
+    jne t13_fail16
+    movw $0x0010, %ax
+    movw %ax, %ds
+    addr32 orl $0x08, t13_step_mask
+    popw %ds
+    popw %ax
+    iret
 
 t12_v86_arpl:
     .byte 0x63, 0x06, 0x00, 0x00
@@ -2681,6 +2903,29 @@ gdt_table:
     .quad 0x00008B02C00000FF        /* 0x70: TSS_V86 (base=0x0002C000, lim=0xFF, statically Busy 0x8B) */
     .quad 0x00008902C80000FF        /* 0x78: TSS_HELPER (base=0x0002C800, lim=0xFF, Avail 0x89) */
     .quad 0x00008202D000001F        /* 0x80: LDT_JEMM (base=0x0002D000, lim=0x1F, Present LDT 0x82) */
+    .quad 0x0000E102D800002B        /* 0x88: 80286 16-bit TSS (base=0x0002D800, lim=0x2B, Avail 0xE1) */
+    .quad 0x00009202E000FFFF        /* 0x90: Ring-0 16-bit Stack SS0 (base=0x0002E000, lim=64KB, D/B=0) */
+    .quad 0x0000FA000000FFFF        /* 0x98: Ring-3 16-bit Code (base=0, lim=64KB, D/B=0, DPL=3) */
+    /* 0xA0: 16-bit Call Gate (param_cnt=0, DPL=3, AR=0xE4) -> 0x58:t13_cg16_p0 */
+    .word t13_cg16_p0
+    .word 0x0058
+    .word 0xE400
+    .word 0x0000
+    /* 0xA8: 16-bit Call Gate (param_cnt=5 words, DPL=3, AR=0xE4) -> 0x58:t13_cg16_p5_ret */
+    .word t13_cg16_p5_ret
+    .word 0x0058
+    .word 0xE405
+    .word 0x0000
+    /* 0xB0: 16-bit Call Gate (param_cnt=5 words, DPL=3, AR=0xE4) -> 0x58:t13_cg16_p5_iret */
+    .word t13_cg16_p5_iret
+    .word 0x0058
+    .word 0xE405
+    .word 0x0000
+    /* 0xB8: 32-bit Call Gate (param_cnt=3 dwords, DPL=3, AR=0xEC) -> 0x08:t13_cg32_p3_ret */
+    .word t13_cg32_p3_ret
+    .word 0x0008
+    .word 0xEC03
+    .word 0x0000
 gdt_end:
 
 gdt_desc:
@@ -2710,6 +2955,7 @@ t12_jemm_mode:   .long 0
 t12_jemm_pf_ok:  .long 0
 t12_jemm_gp_ok:  .long 0
 t12_jemm_p2_ok:  .long 0
+t13_step_mask:   .long 0
 t12_last_vec:    .byte 0xFF
 
 /* ============================================================================

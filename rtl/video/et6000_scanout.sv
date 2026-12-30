@@ -350,7 +350,7 @@ module et6000_scanout
     logic [8:0]  vram_split_qw_q;
     logic        vram_split_qw0_q;
     logic [9:0]  vram_stride_qw_q;
-    logic [11:0] vram_spr_base_q;
+    logic [13:0] vram_spr_base_q;
 
     logic [8:0]  fifo_cap_vram, fifo_free_vram;
     logic        at_wrap_edge;
@@ -391,7 +391,9 @@ module et6000_scanout
 
     assign scan_req_valid   = fetch_req_q && (!frst_vram_meta2 || fetch_is_spr_q);
     assign scan_req_is_spr  = fetch_is_spr_q;
-    assign scan_req_qw_addr = fetch_is_spr_q ? {vram_spr_base_q, spr_row_vram_q, 1'b0} : eff_scan_qw_addr;
+    assign scan_req_qw_addr = fetch_is_spr_q
+                              ? {(vram_spr_base_q + {12'd0, spr_row_vram_q[5:4]}), spr_row_vram_q[3:0], 1'b0}
+                              : eff_scan_qw_addr;
     assign scan_req_len_qw  = fetch_burst_q;
 
     always_ff @(posedge clk_vram) begin
@@ -404,7 +406,7 @@ module et6000_scanout
             if (spr_tog_vram_meta2 ^ spr_tog_vram_prev_q) begin
                 spr_pend_vram_q <= 1'b1;
                 spr_row_vram_q  <= spr_req_row_vga_q;
-                vram_spr_base_q <= scan_cfg.spr_base_1kb;
+                vram_spr_base_q <= scan_cfg.spr_base_256b;
             end
 
             if (frst_vram_meta2) begin
@@ -433,7 +435,7 @@ module et6000_scanout
                 vram_split_qw_q    <= f_split_vga_qw_q;
                 vram_split_qw0_q   <= f_split_qw0_q;
                 vram_stride_qw_q   <= f_row_stride_qw_q;
-                vram_spr_base_q    <= scan_cfg.spr_base_1kb;
+                vram_spr_base_q    <= scan_cfg.spr_base_256b;
 
                 fetch_y_q          <= 12'd0;
                 fetch_sub_y_q      <= lat_preset_row_q;
@@ -711,7 +713,7 @@ module et6000_scanout
     always_comb begin
         logic [7:0]  idx8, ega_idx8;
         logic [15:0] pix16;
-        logic [12:0] spr_cx_full;
+        logic [12:0] spr_cx_raw, spr_cx_full;
         logic        fg_bit, cur_on, blink_hide;
         logic [3:0]  fg_col, bg_col, c4, c4_text, c4_pln, c4_raw;
         logic [2:0]  bidx, cga_pair_sh;
@@ -783,7 +785,8 @@ module et6000_scanout
         endcase
 
         // Single 13-bit subtractor in Stage 0; hit reduction & 64:1 mux happen in Stage 1!
-        spr_cx_full    = {1'b0, hcnt_q} - spr_eff_x0_q;
+        spr_cx_raw     = {1'b0, hcnt_q} - spr_eff_x0_q;
+        spr_cx_full    = scan_cfg.spr_x_dbl ? {spr_cx_raw[11:0], 1'b0} : spr_cx_raw;
         s0_spr_x_ge_d  = (hcnt_q >= spr_min_x_q);
         s0_spr_dx_hi_d = spr_cx_full[12:6];
         s0_spr_px_d    = spr_cx_full[5:0];

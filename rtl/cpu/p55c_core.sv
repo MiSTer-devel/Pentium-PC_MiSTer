@@ -102,6 +102,7 @@ module p55c_core
     logic        in_df_deliv_q;
     logic        gate_is_32_q;
     logic        gate_is_int_q;
+    logic [4:0]  gate_param_cnt_q;
     logic [15:0] old_cs_save_q;
     logic        uzf_q;
 
@@ -1136,6 +1137,7 @@ module p55c_core
         logic        gate_meta_we;
         logic        gate_meta_is32;
         logic        gate_meta_isint;
+        logic [4:0]  gate_meta_pcnt;
         logic        sw_int_setup;
         logic [7:0]  sw_int_vec;
         logic        tss_install;
@@ -3459,6 +3461,7 @@ module p55c_core
     seg_desc_t   sys_seg_val;
     logic [1:0]  sys_cpl_val;
     logic        sys_t2_we, sys_gate_we, sys_gate_32, sys_gate_int, sys_flags_we;
+    logic [4:0]  sys_gate_pcnt;
     logic        sys_int_shdw, sys_sw_int_en, sys_tss_en;
 
     p55c_sys_exec #(
@@ -3521,6 +3524,7 @@ module p55c_core
         .gate_meta_we     (sys_gate_we),
         .gate_meta_is32   (sys_gate_32),
         .gate_meta_isint  (sys_gate_int),
+        .gate_meta_pcnt   (sys_gate_pcnt),
         .flags_wr_en      (sys_flags_we),
         .flags_wr_val     (sys_flags_val),
         .set_int_shadow   (sys_int_shdw),
@@ -3947,6 +3951,10 @@ module p55c_core
                                     end
                                     4'd3: ex_slow_r_early_c = {16'd0, d2_ctx_q.disp[15:0]};
                                     4'd4: ex_slow_r_early_c = {16'd0, old_cs_save_q};
+                                    4'd5: begin
+                                        ex_slow_r_early_c = {26'd0, gate_is_32_q, gate_param_cnt_q};
+                                        slow_uz           = (gate_param_cnt_q == 5'd0);
+                                    end
                                     default: ex_slow_r_early_c = 32'd0;
                                 endcase
                             end
@@ -4049,6 +4057,7 @@ module p55c_core
                         ex_out_c.gate_meta_we    = sys_gate_we;
                         ex_out_c.gate_meta_is32  = sys_gate_32;
                         ex_out_c.gate_meta_isint = sys_gate_int;
+                        ex_out_c.gate_meta_pcnt  = sys_gate_pcnt;
                         ex_out_c.set_int_shadow  = sys_int_shdw;
                         ex_out_c.sw_int_setup    = sys_sw_int_en;
                         ex_out_c.sw_int_vec      = sys_sw_int_vec;
@@ -5023,6 +5032,7 @@ module p55c_core
             in_df_deliv_q     <= 1'b0;
             gate_is_32_q      <= 1'b0;
             gate_is_int_q     <= 1'b0;
+            gate_param_cnt_q  <= 5'd0;
             old_cs_save_q     <= 16'd0;
             uzf_q             <= 1'b0;
             wb_st_q           <= WB_IDLE;
@@ -5409,8 +5419,9 @@ module p55c_core
                         end
                     end
                     if (ex_wb_q.gate_meta_we) begin
-                        gate_is_32_q  <= ex_wb_q.gate_meta_is32;
-                        gate_is_int_q <= ex_wb_q.gate_meta_isint;
+                        gate_is_32_q     <= ex_wb_q.gate_meta_is32;
+                        gate_is_int_q    <= ex_wb_q.gate_meta_isint;
+                        gate_param_cnt_q <= ex_wb_q.gate_meta_pcnt;
                     end
                     if (ex_wb_q.sw_int_setup) begin
                         exc_vec_q     <= ex_wb_q.sw_int_vec;

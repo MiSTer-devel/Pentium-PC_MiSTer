@@ -420,6 +420,7 @@ static bool verify_milestone(Vtb_et6000_wrap* top, uint8_t mid) {
                 ok = false;
             }
             const Rgb c_bg      = rgb565_to_888(0x2104);
+            const Rgb c_black   = {0, 0, 0};
             const Rgb c_white   = rgb565_to_888(0xFFFF);
             const Rgb c_blue    = rgb565_to_888(0x001F);
             const Rgb c_yellow  = rgb565_to_888(0xFFE0);
@@ -483,6 +484,15 @@ static bool verify_milestone(Vtb_et6000_wrap* top, uint8_t mid) {
             ok &= expect_rgb("Stretch_Shr_0",   f, 360,  40, c_red);
             ok &= expect_rgb("Stretch_Shr_1",   f, 361,  40, c_yellow);
             ok &= expect_rgb("Stretch_Shr_Out", f, 362,  40, c_bg);
+
+            // 10G. W32p 0x217A/0x217B 16-bpp pixel-doubled sprite @ (420, 24)
+            //      Uses CLKDAC 0x09 C0=Cyan, C1=Red programmed in Test 8
+            ok &= expect_rgb("W32Spr_OutL",     f, 419,  24, c_bg);
+            ok &= expect_rgb("W32Spr_C0_0",     f, 420,  24, c_cyan);
+            ok &= expect_rgb("W32Spr_C0_3",     f, 423,  24, c_cyan);
+            ok &= expect_rgb("W32Spr_C1_0",     f, 424,  24, c_red);
+            ok &= expect_rgb("W32Spr_C1_3",     f, 427,  24, c_red);
+            ok &= expect_rgb("W32Spr_Transp",   f, 428,  24, c_bg);
             break;
         }
 

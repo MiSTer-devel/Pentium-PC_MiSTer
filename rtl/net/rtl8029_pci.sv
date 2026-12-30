@@ -39,19 +39,39 @@ module rtl8029_pci
         ram_rdata_q <= pkt_ram[ram_addr];
     end
 
-    // 64x8 M10K register shadow RAM (replaces mar_q[0:7], cfg1..3, 9346cr)
-    (* ramstyle = "M10K" *) logic [7:0] reg_shadow_ram [0:63];
+    // 256x8 TDP M10K register shadow RAM + static POR/EEPROM defaults (1 M10K):
+    //   0x00..0x3F : live DP8390 shadow (mar[0:7], cfg1..3, 9346cr)
+    //   0x40..0x7F : static register reset defaults (Port B read)
+    //   0x80..0x9F : static 93C46 EEPROM ROM bytes (Port B read)
+    (* ramstyle = "M10K, no_rw_check" *) logic [7:0] reg_shadow_ram [0:255];
     logic [5:0]  reg_ram_addr;
     logic        reg_ram_we;
-    logic [7:0]  reg_ram_wdata, reg_ram_q;
+    logic [7:0]  reg_ram_wdata, reg_ram_q, reg_rom_q;
+    logic [7:0]  reg_rom_addr;
     logic        reg_init_q;
     logic [5:0]  reg_init_idx_q;
     logic        reg_rd_rdy_q;
     logic [2:0]  pmac_wr_cnt_q;
 
+    initial begin
+        for (int i = 0; i < 256; i = i + 1) reg_shadow_ram[i] = 8'h00;
+        reg_shadow_ram[8'h43] = 8'h46; reg_shadow_ram[8'h61] = 8'h46;
+        reg_shadow_ram[8'h4A] = 8'h50; reg_shadow_ram[8'h4B] = 8'h43;
+        reg_shadow_ram[8'h62] = 8'h80; reg_shadow_ram[8'h74] = 8'h80;
+        reg_shadow_ram[8'h64] = 8'h40;
+        reg_shadow_ram[8'h7E] = 8'h29; reg_shadow_ram[8'h7F] = 8'h08;
+        reg_shadow_ram[8'h80] = 8'h80;
+        reg_shadow_ram[8'h88] = 8'hEC; reg_shadow_ram[8'h89] = 8'h10;
+        reg_shadow_ram[8'h8A] = 8'h29; reg_shadow_ram[8'h8B] = 8'h80;
+        reg_shadow_ram[8'h8C] = 8'hEC; reg_shadow_ram[8'h8D] = 8'h10;
+        reg_shadow_ram[8'h8E] = 8'h29; reg_shadow_ram[8'h8F] = 8'h80;
+        reg_shadow_ram[8'h92] = 8'h57; reg_shadow_ram[8'h93] = 8'h57;
+    end
+
     always_ff @(posedge clk_cpu) begin
-        if (reg_ram_we) reg_shadow_ram[reg_ram_addr] <= reg_ram_wdata;
-        reg_ram_q <= reg_shadow_ram[reg_ram_addr];
+        if (reg_ram_we) reg_shadow_ram[{2'b00, reg_ram_addr}] <= reg_ram_wdata;
+        reg_ram_q <= reg_shadow_ram[{2'b00, reg_ram_addr}];
+        reg_rom_q <= reg_shadow_ram[reg_rom_addr];
     end
 
     // PCI Configuration Space registers (00:0B.0 — I/O BAR0 only per RTL8029AS datasheet)
@@ -113,23 +133,15 @@ module rtl8029_pci
         endcase
     endfunction
 
-    function automatic logic [7:0] ee_rom_byte(input logic [3:0] a, input logic hi, input logic [47:0] mac);
-        if ((a >= 4'h1) && (a <= 4'h3)) return prom_read_byte({1'b0, (a[1:0] - 2'd1), hi, 1'b0}, mac);
-        case ({a, hi})
-            5'b0000_0: return 8'h80;
-            5'b0100_0, 5'b0110_0: return 8'hEC;
-            5'b0100_1, 5'b0110_1: return 8'h10;
-            5'b0101_0, 5'b0111_0: return 8'h29;
-            5'b0101_1, 5'b0111_1: return 8'h80;
-            5'b1001_0, 5'b1001_1: return 8'h57;
-            default:   return 8'h00;
-        endcase
-    endfunction
-
-    wire [4:0] ee_bidx_c = 5'd25 - ee_cnt_q;
-    wire [7:0] ee_byte_c = ee_rom_byte(ee_addr_q, ee_bidx_c[3], prom_mac_q);
-    wire       ee_do_c   = ((eem_q == 2'b10) && eecs_q && ee_rd_q &&
-                            (ee_cnt_q >= 5'd10) && (ee_cnt_q <= 5'd25)) ? ee_byte_c[ee_bidx_c[2:0]] : 1'b0;
+    wire [4:0] ee_bidx_c  = 5'd25 - ee_cnt_q;
+    assign     reg_rom_addr = (rst || reg_init_q)
+                              ? {2'b01, (rst ? 6'd0 : (reg_init_idx_q + 6'd1))}
+                              : {3'b100, ee_addr_q, ee_bidx_c[3]};
+    wire [7:0] ee_byte_c  = ((ee_addr_q >= 4'h1) && (ee_addr_q <= 4'h3))
+                            ? prom_read_byte({1'b0, (ee_addr_q[1:0] - 2'd1), ee_bidx_c[3], 1'b0}, prom_mac_q)
+                            : reg_rom_q;
+    wire       ee_do_c    = ((eem_q == 2'b10) && eecs_q && ee_rd_q &&
+                             (ee_cnt_q >= 5'd10) && (ee_cnt_q <= 5'd25)) ? ee_byte_c[ee_bidx_c[2:0]] : 1'b0;
 
     // Unified PCI BAR0 I/O + optional ISA 0x300..0x31F NE2000 target decode
     wire pci_cfg_hit = pci_m2t.valid && (pci_m2t.space == PCI_CFG) && (pci_m2t.bdf == PCI_BDF_RTL8029);
@@ -358,22 +370,12 @@ module rtl8029_pci
             default: ;
         endcase
 
-        case (reg_init_idx_q)
-            6'h03, 6'h21: reg_init_val = 8'h46;
-            6'h0A:        reg_init_val = 8'h50; // 8029ID0 ('P')
-            6'h0B:        reg_init_val = 8'h43; // 8029ID1 ('C')
-            6'h11:        reg_init_val = par_q[0];
-            6'h12:        reg_init_val = par_q[1];
-            6'h13:        reg_init_val = par_q[2];
-            6'h14:        reg_init_val = par_q[3];
-            6'h15:        reg_init_val = par_q[4];
-            6'h16:        reg_init_val = par_q[5];
-            6'h22, 6'h34: reg_init_val = 8'h80;
-            6'h24:        reg_init_val = 8'h40;
-            6'h3E:        reg_init_val = 8'h29; // 8029ASID0
-            6'h3F:        reg_init_val = 8'h08; // 8029ASID1
-            default:      reg_init_val = 8'h00;
-        endcase
+        if ((reg_init_idx_q >= 6'h11) && (reg_init_idx_q <= 6'h16)) begin
+            automatic logic [2:0] par_idx = reg_init_idx_q[2:0] - 3'd1;
+            reg_init_val = par_q[par_idx];
+        end else begin
+            reg_init_val = reg_rom_q;
+        end
 
         reg_ram_we    = 1'b0;
         reg_ram_addr  = {cr_ps_q, reg_off[3:0]};

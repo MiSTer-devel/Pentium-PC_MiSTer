@@ -187,25 +187,6 @@ module pentium_pc_top
     wire        et6k_hold_cpu = ENABLE_ET6000 && !et6k_bios_ready;
     wire        dl_active     = rom_ioctl_eff.download | aud_ioctl_eff.download;
     wire        dl_busy       = dl_active | ioctl_wait;
-    logic       dl_prev_q;
-    logic [3:0] post_dl_rst_q;
-
-    always_ff @(posedge clk_cpu) begin
-        if (rst) begin
-            dl_prev_q     <= 1'b0;
-            post_dl_rst_q <= 4'd0;
-        end else begin
-            dl_prev_q <= dl_busy;
-            if (!dl_busy && dl_prev_q) begin
-                post_dl_rst_q <= 4'd15;
-            end else if (dl_busy) begin
-                post_dl_rst_q <= 4'd0;
-            end else if (post_dl_rst_q != 4'd0) begin
-                post_dl_rst_q <= post_dl_rst_q - 4'd1;
-            end
-        end
-    end
-
     // Replicate synchronous resets per physical block so combinational HPS download
     // nets never fan out across 6,000+ sclr pins in a single clk_cpu cycle.
     (* preserve, dont_merge *) logic core_rst_cpu_q;
@@ -215,6 +196,25 @@ module pentium_pc_top
     (* preserve, dont_merge *) logic sub_rst_other_q;
     (* preserve, dont_merge *) logic sub_rst_aud_q;
     (* preserve, dont_merge *) logic sub_rst_arb_q;
+
+    logic       dl_prev_q;
+    logic [3:0] post_dl_rst_q;
+
+    always_ff @(posedge clk_cpu) begin
+        if (rst) begin
+            dl_prev_q     <= 1'b0;
+            post_dl_rst_q <= 4'd0;
+        end else begin
+            dl_prev_q <= dl_busy;
+            if (!dl_busy && (dl_prev_q || (!dev_rst_chip_q && cpu_sideband.cpurst))) begin
+                post_dl_rst_q <= 4'd15;
+            end else if (dl_busy) begin
+                post_dl_rst_q <= 4'd0;
+            end else if (post_dl_rst_q != 4'd0) begin
+                post_dl_rst_q <= post_dl_rst_q - 4'd1;
+            end
+        end
+    end
 
     always_ff @(posedge clk_cpu) begin
         core_rst_cpu_q  <= rst | pc_rst | dl_busy | (post_dl_rst_q != 4'd0) | et6k_hold_cpu;

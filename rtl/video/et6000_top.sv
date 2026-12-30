@@ -138,7 +138,7 @@ module et6000_top
     logic        acl_q_pop_req, acl_q_grant;
     logic [3:0]  acl_q_raddr;
 
-    assign acl_q_grant    = cfg_init_done_q && (bus_st_q == BUS_IDLE);
+    assign acl_q_grant    = cfg_init_done_q && ((bus_st_q == BUS_IDLE) || (bus_tgt_q == TGT_ACL_STRM));
     assign cfg_m10k_raddr = (acl_q_pop_req && acl_q_grant) ? {3'b110, acl_q_raddr}
                           : (bus_st_q == BUS_IDLE)         ? cfg_rd_addr_comb
                           :                                  {(bus_tgt_q == TGT_ACL_REG), bus_addr_q[7:2]};
@@ -163,8 +163,6 @@ module et6000_top
     logic [7:0]  io_42_q;        // Pixel unpacker mode
     logic [7:0]  io_46_q;        // [0]=SPRITE_EN
     logic [7:0]  io_58_q;        // [0]=DAC_8BIT, [1]=RGB565_EN
-    logic [5:0]  spr_x_preset_q, spr_y_preset_q;
-    logic [11:0] spr_x_q, spr_y_q;
     logic        bar0_flush_pulse_q;
 
     // Submodule interconnect wires
@@ -306,12 +304,18 @@ module et6000_top
                               opt_vgaen_q && vmem_ram_en && addr_in_vga_win(pci_m2t.addr[31:15], vmem_win_mode);
 
     // PCI Legacy VGA I/O (0x3B0..0x3DF + 0x217A..0x217B)
-    function automatic logic is_vga_io_addr(input logic [15:0] a, input logic color_sel);
+    function automatic logic is_vga_io_addr(
+        input logic [15:0] a,
+        input logic [3:0]  be,
+        input logic        color_sel
+    );
         logic hit_3bx, hit_3cx, hit_3dx, hit_217x;
-        hit_3bx  = (a[15:4] == 12'h03B) && ((a[3:0] == 4'hF) || !color_sel);
+        if (|a[1:0]) begin end
+        hit_3bx  = (a[15:4] == 12'h03B) &&
+                   (!color_sel || ((a[3:2] == 2'b11) && be[3] && !(|be[2:0])));
         hit_3cx  = (a[15:4] == 12'h03C);
         hit_3dx  = (a[15:4] == 12'h03D) && color_sel;
-        hit_217x = (a[15:2] == 14'h085E) && a[1]; // 0x217A..0x217B
+        hit_217x = (a[15:2] == 14'h085E) && (|be[3:2]) && !(|be[1:0]); // 0x217A..0x217B
         return hit_3bx || hit_3cx || hit_3dx || hit_217x;
     endfunction
 
@@ -322,7 +326,7 @@ module et6000_top
     wire bar0_acl_mmio_hit  = pci_bar0_hit && lin_mmio_en && (pci_m2t.addr[21:8] == 14'h3FFF);
     wire bar0_vga_mmio_hit  = pci_bar0_hit && lin_mmio_en && (pci_m2t.addr[21:12] == 10'h3FF) &&
                               (pci_m2t.addr[11:8] != 4'hF) && opt_vgaen_q &&
-                              is_vga_io_addr({4'h0, pci_m2t.addr[11:0]}, vga_io_color_sel);
+                              is_vga_io_addr({4'h0, pci_m2t.addr[11:0]}, pci_m2t.be, vga_io_color_sel);
     wire bar0_med_mmio_hit  = pci_bar0_hit && lin_mmio_en && (pci_m2t.addr[21:13] == 9'h1FF) &&
                               !bar0_acl_mmio_hit && !bar0_vga_mmio_hit;
     wire bar0_mmu2_strm_hit = pci_bar0_hit && pci_m2t.we && host_stream_active && mmu_apt[2] &&
@@ -343,7 +347,7 @@ module et6000_top
 
     wire pci_io_vga_hit     = !pci_bar1_io_hit && pci_m2t.valid && (pci_m2t.space == PCI_IO) &&
                               (pci_m2t.addr[31:16] == 16'd0) && opt_vgaen_q &&
-                              is_vga_io_addr(pci_m2t.addr[15:0], vga_io_color_sel);
+                              is_vga_io_addr(pci_m2t.addr[15:0], pci_m2t.be, vga_io_color_sel);
 
     // ISA Legacy I/O & Memory (including BAR1 / 0xC0000 fallback when driven directly on ISA)
     wire isa_bar1_io_hit    = !pci_m2t.valid && !isa_req.aen && (isa_req.ior || isa_req.iow) &&
@@ -354,7 +358,7 @@ module et6000_top
 
     wire isa_io_vga_hit     = !isa_bar1_io_hit && opt_vgaen_q && !isa_req.aen &&
                               (isa_req.ior || isa_req.iow) &&
-                              is_vga_io_addr(isa_req.addr[15:0], vga_io_color_sel);
+                              is_vga_io_addr(isa_req.addr[15:0], isa_req.be, vga_io_color_sel);
 
     wire isa_c0000_rom_hit  = pci_mem_en_q && opt_vgaen_q && sr07_rom_en && !isa_req.aen &&
                               isa_req.memr && (isa_req.addr[23:15] == 9'h018);
@@ -628,10 +632,6 @@ module et6000_top
             io_42_q           <= 8'h00;
             io_46_q           <= 8'h00;
             io_58_q           <= 8'h00;
-            spr_x_preset_q    <= 6'd0;
-            spr_y_preset_q    <= 6'd0;
-            spr_x_q           <= 12'd0;
-            spr_y_q           <= 12'd0;
         end else if (!cfg_init_done_q) begin
             if (cfg_init_idx_q == 7'd127) cfg_init_done_q <= 1'b1;
             else cfg_init_idx_q <= cfg_init_idx_q + 7'd1;
@@ -728,14 +728,6 @@ module et6000_top
                                         end
                                         6'h16: begin
                                             io_58_q <= cfg_masked_wv[7:0];
-                                        end
-                                        6'h20: begin
-                                            spr_x_preset_q <= cfg_masked_wv[21:16];
-                                            spr_y_preset_q <= cfg_masked_wv[29:24];
-                                        end
-                                        6'h21: begin
-                                            spr_x_q <= {cfg_masked_wv[11:8], cfg_masked_wv[7:0]};
-                                            spr_y_q <= {cfg_masked_wv[27:24], cfg_masked_wv[23:16]};
                                         end
                                         default: ;
                                     endcase
@@ -1002,6 +994,9 @@ module et6000_top
         .rom_mem_rdata   (rom_mem_rdata)
     );
 
+    wire bar1_spr_commit = cfg_init_done_q && (bus_st_q == BUS_EXEC) &&
+                           (bus_tgt_q == TGT_CFGRAM) && (cfg_pend_st_q == 2'd2) && cfgram_we;
+
     et6000_vga_dac u_vga_dac (
         .clk_cpu           (clk_cpu),
         .pci_ce            (1'b1),
@@ -1015,10 +1010,9 @@ module et6000_top
         .io_42_i           (io_42_q),
         .io_46_i           (io_46_q),
         .io_58_i           (io_58_q),
-        .spr_x_preset_i    (spr_x_preset_q),
-        .spr_y_preset_i    (spr_y_preset_q),
-        .spr_x_i           (spr_x_q),
-        .spr_y_i           (spr_y_q),
+        .bar1_spr_wr_80    (bar1_spr_commit && (cfgram_dw == 6'h20)),
+        .bar1_spr_wr_84    (bar1_spr_commit && (cfgram_dw == 6'h21)),
+        .bar1_spr_wdata    (cfg_masked_wv[29:0]),
         .clkdac_valid      (clkdac_valid),
         .clkdac_we         (clkdac_we),
         .clkdac_reg        (clkdac_reg),

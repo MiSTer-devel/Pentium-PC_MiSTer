@@ -1467,7 +1467,195 @@ bios_entry:
     addr32 movb  $0x00,             %ds:(0xE0FFFF8F)
     addr32 movb  $0x00,             %ds:(0xE0FFFF9D)
 
+    /* 10G. W32p 0x217A/0x217B Chip Revision 0xEC[7:4]=0x7 & 16-bpp Sprite @ (420,24) */
+    movw  $0x217A, %dx
+    movb  $0xEC, %al; outb %al, %dx; incw %dx; inb %dx, %al
+    cmpb  $0x70, %al
+    je    1f
+    REPORT_FAIL 0x0A11
+1:  decw  %dx
+    movw  $0x05EC, %ax; outw %ax, %dx
+    incw  %dx; inb %dx, %al
+    cmpb  $0x75, %al
+    je    1f
+    REPORT_FAIL 0x0A12
+1:  decw  %dx
+    movw  $0x00EC, %ax; outw %ax, %dx
+
+    /* Populate non-1KB-aligned sprite at 0x00230300 (row 31 = +0x1F0):
+     * 16-bpp W32p pixel-doubled row 31: 4 screen px C0 (black), 4 screen px C1 (white), 24 px transp */
+    movl  $0xE0230300, %edi
+    movl  $0xAAAAAAAA, %eax
+    movl  $256, %ecx
+    rep   stosl %eax, %es:(%edi)
+    addr32 movl  $0x55550000, %ds:(0xE02304F0)
+    addr32 movl  $0xAAAAAAAA, %ds:(0xE02304F4)
+    addr32 movl  $0xAAAAAAAA, %ds:(0xE02304F8)
+    addr32 movl  $0xAAAAAAAA, %ds:(0xE02304FC)
+
+    /* Program W32p sprite: base = 0x230300 >> 2 = 0x08C0C0, X = 420*2 = 840 (0x348), Y = 24, Y_PRESET = 31 */
+    movw  $0x217A, %dx
+    movw  $0x02EF, %ax; outw %ax, %dx
+    movw  $0x02EB, %ax; outw %ax, %dx
+    movw  $0xC0E8, %ax; outw %ax, %dx
+    movw  $0xC0E9, %ax; outw %ax, %dx
+    movw  $0x08EA, %ax; outw %ax, %dx
+    movw  $0x48E0, %ax; outw %ax, %dx
+    movw  $0x03E1, %ax; outw %ax, %dx
+    movw  $0x00E2, %ax; outw %ax, %dx
+    movw  $0x18E4, %ax; outw %ax, %dx
+    movw  $0x00E5, %ax; outw %ax, %dx
+    movw  $0x1FE6, %ax; outw %ax, %dx
+    movw  $0x80F7, %ax; outw %ax, %dx
+
     CAPTURE_FRAME 0x09
+    movw  $0x217A, %dx; movw $0x00F7, %ax; outw %ax, %dx
+
+    /* 10H. Windows 95 OSR 2 inbox tseng.drv Mode 0x2E (640x480x8) flow:
+     *      Verify INT 10h AL=0x2E natively enables 0xB8000..0xBFFFF MMU/ACL,
+     *      0x3DA bit 1 (~DE) toggles, SolidPatBlt (PAT_WRAP=0x02, MIX_CTRL=0x00),
+     *      and ExtTextOut (MIX_CTRL=0x02 LSB-first host stream via 0xBC000 MMU2). */
+    movw  $0x002E, %ax
+    int   $0x10
+    cli
+    cld
+    call  enable_unreal_ds_es
+
+    /* Poll 0x3DA bit 1 high then low (as tseng.drv cursor move does) */
+    movw  $0x03DA, %dx
+    movl  $200000, %ecx
+2:  inb   %dx, %al
+    testb $0x02, %al
+    jnz   3f
+    decl  %ecx
+    jnz   2b
+    REPORT_FAIL 0x0A13
+3:  movl  $200000, %ecx
+4:  inb   %dx, %al
+    testb $0x02, %al
+    jz    5f
+    decl  %ecx
+    jnz   4b
+    REPORT_FAIL 0x0A14
+5:
+    /* Populate solid color cache via 0xBA000 (MMU1 -> MBP1 = 0x0004FA00) */
+    addr32 movl  $0x0004FA00, %ds:(0x000BFF04)
+    addr32 movl  $0x2B2B2B2B, %ds:(0x000BA000)
+    addr32 movl  $0x0F0F0F0F, %ds:(0x000BA004)
+
+    /* Initialize ACL via 0xBFFxx exactly like tseng.drv VIDEOINIT_TSENG */
+    addr32 movb  $0x74,       %ds:(0x000BFF13)
+    addr32 movb  $0x00,       %ds:(0x000BFF30)
+    addr32 movb  $0x10,       %ds:(0x000BFF31)
+    addr32 movw  $7,          %ds:(0x000BFF88)
+    addr32 movw  $639,        %ds:(0x000BFF8A)
+    addr32 movw  $639,        %ds:(0x000BFF8C)
+    addr32 movb  $0x00,       %ds:(0x000BFF8E)
+    addr32 movb  $0x00,       %ds:(0x000BFF8F)
+    addr32 movb  $0x02,       %ds:(0x000BFF90)
+    addr32 movb  $0x00,       %ds:(0x000BFF9C)
+    addr32 movb  $0x00,       %ds:(0x000BFF9D)
+    addr32 movb  $0xF0,       %ds:(0x000BFF9F)
+    addr32 movl  $0x0004FA00, %ds:(0x000BFF80)
+    addr32 movw  $15,         %ds:(0x000BFF98)
+    addr32 movw  $7,          %ds:(0x000BFF9A)
+    addr32 movl  $(10*640 + 12), %ds:(0x000BFFA0)
+6:  addr32 testb $0x02,       %ds:(0x000BFF36)
+    jnz   6b
+
+    addr32 cmpl  $0x2B2B2B2B, %ds:(0x000A0000 + 10*640 + 12)
+    je    1f
+    REPORT_FAIL 0x0A15
+1:  addr32 cmpl  $0x2B2B2B2B, %ds:(0x000A0000 + 17*640 + 24)
+    je    1f
+    REPORT_FAIL 0x0A16
+1:  addr32 cmpb  $0x00,       %ds:(0x000A0000 + 10*640 + 28)
+    je    1f
+    REPORT_FAIL 0x0A17
+1:
+    /* ExtTextOut transparent glyph expansion onto teal box via 0xBC000 (MMU2) */
+    addr32 movb  $0xAA,       %ds:(0x000BFF9E)
+    addr32 movb  $0xF0,       %ds:(0x000BFF9F)
+    addr32 movb  $0x02,       %ds:(0x000BFF90)
+    addr32 movb  $0x02,       %ds:(0x000BFF9C)
+    addr32 movl  $0x0004FA04, %ds:(0x000BFF80)
+    addr32 movw  $7,          %ds:(0x000BFF98)
+    addr32 movw  $0,          %ds:(0x000BFF9A)
+    addr32 movl  $0x00000000, %ds:(0x000BFFA4)
+    addr32 movw  $0xFFFF,     %ds:(0x000BFFA8)
+    addr32 movl  $(12*640 + 12), %ds:(0x000BFFA0)
+    addr32 movl  $0x000000A5, %ds:(0x000BC000)
+7:  addr32 testb $0x02,       %ds:(0x000BFF36)
+    jnz   7b
+
+    /* 0xA5 LSB-first = bits 0,2,5,7 -> [0x0F, 0x2B, 0x0F, 0x2B, 0x2B, 0x0F, 0x2B, 0x0F] */
+    addr32 cmpl  $0x2B0F2B0F, %ds:(0x000A0000 + 12*640 + 12)
+    je    1f
+    REPORT_FAIL 0x0A18
+1:  addr32 cmpl  $0x0F2B0F2B, %ds:(0x000A0000 + 12*640 + 16)
+    je    1f
+    REPORT_FAIL 0x0A19
+1:
+    /* W32p tseng.drv ExtTextOut (MIX_CTRL = 0x12, FG_ROP = 0xCC SRCCOPY, BG_ROP = 0xAA, MIX_Y_OFF = 0xFFFF):
+     * Two back-to-back multi-row glyphs (6x5 and 4x4) streamed via 1-byte movb writes to 0xBC000 with WRST (0x01)
+     * polling, verifying rows >= 2 do not corrupt hfifo_bit_idx_q when MIX_Y_OFF = 0xFFFF. */
+    addr32 movb  $0xAA,       %ds:(0x000BFF9E)
+    addr32 movb  $0xCC,       %ds:(0x000BFF9F)
+    addr32 movl  $0x0004FA04, %ds:(0x000BFF84)       /* SRC = 0x0F0F0F0F */
+    addr32 movb  $0x02,       %ds:(0x000BFF92)       /* SRC_WRAP = 4-byte solid */
+    addr32 movl  $0x00000000, %ds:(0x000BFFA4)
+    addr32 movw  $0xFFFF,     %ds:(0x000BFFA8)
+    addr32 movb  $0x12,       %ds:(0x000BFF9C)       /* W32p CPU Mix (0x12) */
+
+    /* Glyph 1: 6x5 @ (12, 14), rows 0..4 alternate 0x2D (1,0,1,1,0,1) and 0x12 (0,1,0,0,1,0) */
+    addr32 movw  $5,          %ds:(0x000BFF98)
+    addr32 movw  $4,          %ds:(0x000BFF9A)
+    addr32 movl  $(14*640 + 12), %ds:(0x000BFFA0)
+    addr32 movb  $0x2D,       %ds:(0x000BC000)
+    addr32 movb  $0x12,       %ds:(0x000BC000)
+    addr32 movb  $0x2D,       %ds:(0x000BC000)
+    addr32 movb  $0x12,       %ds:(0x000BC000)
+    addr32 movb  $0x2D,       %ds:(0x000BC000)
+
+    /* Poll WRST (bit 0) only — queues Glyph 2 while Glyph 1 may still be draining */
+8:  addr32 testb $0x01,       %ds:(0x000BFF36)
+    jnz   8b
+    /* Glyph 2: 4x4 @ (20, 14) with sub-byte MIX_ADDRESS = 3 and MIX_Y_OFF = 0xFFFF:
+     * rows 0,2 = (0x0A << 3) = 0x50 -> bits 3..6 = 0,1,0,1; rows 1,3 = (0x05 << 3) = 0x28 -> bits 3..6 = 1,0,1,0 */
+    addr32 movl  $0x00000003, %ds:(0x000BFFA4)
+    addr32 movw  $3,          %ds:(0x000BFF98)
+    addr32 movw  $3,          %ds:(0x000BFF9A)
+    addr32 movl  $(14*640 + 20), %ds:(0x000BFFA0)
+    addr32 movb  $0x50,       %ds:(0x000BC000)
+    addr32 movb  $0x28,       %ds:(0x000BC000)
+    addr32 movb  $0x50,       %ds:(0x000BC000)
+    addr32 movb  $0x28,       %ds:(0x000BC000)
+9:  addr32 testb $0x02,       %ds:(0x000BFF36)
+    jnz   9b
+
+    addr32 cmpl  $0x0F0F2B0F, %ds:(0x000A0000 + 14*640 + 12)
+    je    1f
+    REPORT_FAIL 0x0A1A
+1:  addr32 cmpw  $0x0F2B,     %ds:(0x000A0000 + 14*640 + 16)
+    je    1f
+    REPORT_FAIL 0x0A1B
+1:  addr32 cmpl  $0x2B2B0F2B, %ds:(0x000A0000 + 15*640 + 12)
+    je    1f
+    REPORT_FAIL 0x0A1C
+1:  addr32 cmpl  $0x0F0F2B0F, %ds:(0x000A0000 + 16*640 + 12)
+    je    1f
+    REPORT_FAIL 0x0A1F
+1:  addr32 cmpl  $0x0F0F000F, %ds:(0x000A0000 + 18*640 + 12)
+    je    1f
+    REPORT_FAIL 0x0A20
+1:  addr32 cmpl  $0x0F2B0F2B, %ds:(0x000A0000 + 14*640 + 20)
+    je    1f
+    REPORT_FAIL 0x0A1D
+1:  addr32 cmpl  $0x2B0F2B0F, %ds:(0x000A0000 + 17*640 + 20)
+    je    1f
+    REPORT_FAIL 0x0A1E
+1:
+    addr32 movb  $0x00,       %ds:(0x000BFF9C)
     REPORT_PASS 0x000A
 
     /* Signal full test suite completion! */

@@ -8,7 +8,7 @@
 //   - Screen-to-Screen BitBLT (+X/-X, +Y/-Y), Solid & 8x8 Pattern Fill (incl. 0x3D 24-bpp wrap)
 //   - Src == Pat Color-Key Transparency (0x13) across 8/16/24/32-bpp pixels
 //   - Bit-Addressable VRAM Mix-Map Monochrome-to-Color Expansion (0x32/0xB2/0x08/0x88) &
-//     MMU2 Host-to-Screen Streaming Color Expansion / Image Write (0x01/0x02/0x82)
+//     MMU2 Host-to-Screen Streaming Color Expansion / Image Write (0x01/0x02/0x12/0x82)
 //   - Hardware Bresenham Line Draw, Horizontal StretchBlt (0x9D=0xE1), and
 //     Dual-Edge Hardware Trapezoid Fill (0x8F[6], 0x93, 0xB2..0xB7)
 //   - 1-Qword Read Latches + 64-Bit Write Coalescer over coherent acl_mem_* port.
@@ -207,8 +207,8 @@ module et6000_acl
     wire rdst_status  = (st_active || q_pending_q) && !(suspend_q && !mem_inflight);
     wire wrst_status  = q_pending_q;
 
-    wire stream_ctrl_w = (w_mix_ctrl_q == 8'h01) || (w_mix_ctrl_q == 8'h02) || (w_mix_ctrl_q == 8'h82);
-    wire stream_ctrl_q = (q_mix_ctrl_q == 8'h01) || (q_mix_ctrl_q == 8'h02) || (q_mix_ctrl_q == 8'h82);
+    wire stream_ctrl_w = (w_mix_ctrl_q == 8'h01) || ((w_mix_ctrl_q & 8'h6F) == 8'h02);
+    wire stream_ctrl_q = (q_mix_ctrl_q == 8'h01) || ((q_mix_ctrl_q & 8'h6F) == 8'h02);
 
     logic host_stream_active_q;
     always_ff @(posedge clk_cpu) begin
@@ -218,7 +218,7 @@ module et6000_acl
 
     assign acl_busy_o         = st_active || q_pending_q;
     assign host_stream_active = host_stream_active_q;
-    assign host_data_ready    = !host_stream_active_q || !hfifo_full;
+    assign host_data_ready    = !host_stream_active_q || (!hfifo_full && !q_pending_q && (acl_st_q != ACL_POP));
     wire   hfifo_push         = !rst && pci_ce && host_data_valid && host_data_ready &&
                                 host_stream_active && (host_data_be != 4'b0000);
 
@@ -501,7 +501,7 @@ module et6000_acl
     wire [7:0] active_rop     = px_mix_bit_q ? w_fg_rop_q : w_bg_rop_q;
     wire       is_transp_mode = (w_mix_ctrl_q == 8'h13);
     wire       is_cpu_src     = (w_mix_ctrl_q == 8'h01);
-    wire       is_cpu_mix     = (w_mix_ctrl_q == 8'h02) || (w_mix_ctrl_q == 8'h82);
+    wire       is_cpu_mix     = ((w_mix_ctrl_q & 8'h6F) == 8'h02);
     wire       is_vram_mix    = (w_mix_ctrl_q == 8'h32) || (w_mix_ctrl_q == 8'hB2) ||
                                 (w_mix_ctrl_q == 8'h08) || (w_mix_ctrl_q == 8'h88);
     wire       mix_msb_first  = w_mix_ctrl_q[7];
@@ -733,7 +733,8 @@ module et6000_acl
                             cur_dst_row_q <= q_ram_rd[21:0];
                         end
                         4'h9: begin
-                            cur_mix_row_q <= q_ram_rd[24:0];
+                            cur_mix_row_q   <= q_ram_rd[24:0];
+                            hfifo_bit_idx_q <= q_ram_rd[2:0];
                         end
                         4'hA: begin
                             w_mix_yoff_q <= q_ram_rd[14:0];
@@ -996,12 +997,12 @@ module et6000_acl
                         src_x_mod24_q <= 5'd0;
                         pat_x_mod24_q <= 5'd0;
 
-                        if (!w_step_inh_q[3]) begin
+                        if (!w_step_inh_q[3] && !is_cpu_mix) begin
                             cur_mix_row_q <= cur_mix_row_q + {10'd0, w_mix_yoff_q};
                         end
-                        if (is_cpu_mix && (hfifo_bit_idx_q != 3'd0)) begin
-                            hfifo_bit_idx_q <= 3'd0;
-                            if (!hfifo_empty) hfifo_pop_byte = 1'b1;
+                        if (is_cpu_mix) begin
+                            if ((hfifo_bit_idx_q != 3'd0) && !hfifo_empty) hfifo_pop_byte = 1'b1;
+                            hfifo_bit_idx_q <= cur_mix_row_q[2:0];
                         end
                         rem_y_q      <= rem_y_q - 12'd1;
                         row_pat_ph_q <= 1'b1;

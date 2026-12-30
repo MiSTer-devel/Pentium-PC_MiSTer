@@ -1022,8 +1022,43 @@ void test_kbc_8042_imps2(TestBench& sim) {
     check_eq("KBD raw Set-2 break b0=0xF0", sim.isa_inb(0x60), 0xF0);
     check_true("KBD raw Set-2 break b1", sim.kbc_wait_obf());
     check_eq("KBD raw Set-2 break b1=0x1C", sim.isa_inb(0x60), 0x1C);
+
+    // Warm-reboot Ctrl+Alt+Del BREAK-scancode-during-POST regression:
+    // Queue multi-byte Delete/Alt/Ctrl BREAK scancodes with XLAT=0, drain only byte 0
+    // (simulating BIOS i8042_flush() returning early during OBF_GAP_PCI holdoff), and
+    // verify 0xAA/0xAB controller tests + 0xFF/0xF5/0xF0/0xF4 keyboard setup succeed cleanly.
     sim.isa_outb(0x64, 0x60);
-    sim.isa_outb(0x60, 0x47); // Restore XLAT=1
+    sim.isa_outb(0x60, 0x00); // IRQ1=0, XLAT=0, KBDDIS=0
+    sim.send_ps2_key(0x71, false, true);  // Delete BREAK: E0 F0 71
+    sim.send_ps2_key(0x11, false, false); // Alt BREAK:    F0 11
+    check_true("CAD break b0 queued", sim.kbc_wait_obf());
+    check_eq("CAD flush drains b0=0xE0", sim.isa_inb(0x60), 0xE0);
+    check_eq("CAD OBF==0 during holdoff", sim.isa_inb(0x64) & 0x01, 0x00);
+    sim.isa_outb(0x64, 0xAD); // KBD disable
+    sim.isa_outb(0x64, 0xA7); // AUX disable
+    sim.isa_outb(0x64, 0xAA); // Controller self-test -> must return 0x55 immediately & flush KBD FIFO
+    check_true("CAD 0xAA OBF ready", sim.kbc_wait_obf(32));
+    check_eq("CAD 0xAA == 0x55 despite queued BREAKs", sim.isa_inb(0x60), 0x55);
+    sim.isa_outb(0x64, 0xAB); // KBD port test -> 0x00
+    check_true("CAD 0xAB OBF ready", sim.kbc_wait_obf(32));
+    check_eq("CAD 0xAB == 0x00", sim.isa_inb(0x60), 0x00);
+    sim.isa_outb(0x64, 0x60);
+    sim.isa_outb(0x60, 0x20); // Clear KBDDIS right before 0xFF (matching BIOS __ps2_command)
+    sim.send_ps2_key(0x14, false, false); // Late Ctrl BREAK arriving right before 0xFF
+    sim.isa_outb(0x60, 0xFF); // KBD Reset BAT -> must flush late key & return 0xFA, 0xAA
+    check_true("CAD 0xFF ACK", sim.kbc_wait_obf());
+    check_eq("CAD 0xFF b0 == 0xFA", sim.isa_inb(0x60), 0xFA);
+    check_true("CAD 0xFF BAT", sim.kbc_wait_obf());
+    check_eq("CAD 0xFF b1 == 0xAA", sim.isa_inb(0x60), 0xAA);
+    sim.isa_outb(0x60, 0xF5); // Disable scanning
+    check_true("CAD 0xF5 ACK", sim.kbc_wait_obf());
+    check_eq("CAD 0xF5 == 0xFA", sim.isa_inb(0x60), 0xFA);
+    sim.isa_outb(0x60, 0xF4); // Enable scanning
+    check_true("CAD 0xF4 ACK", sim.kbc_wait_obf());
+    check_eq("CAD 0xF4 == 0xFA", sim.isa_inb(0x60), 0xFA);
+
+    sim.isa_outb(0x64, 0x60);
+    sim.isa_outb(0x60, 0x47); // Restore XLAT=1 + KBDINT + AUXINT
 
     // PS/2 Mouse Reset (0xFF -> 0xFA, 0xAA, 0x00) and initial ID (0xF2 -> 0xFA, 0x00).
     sim.kbc_aux_write(0xFF);

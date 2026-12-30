@@ -100,12 +100,12 @@ module kbc_8042 #(
     wire obf_pop_kbd = !obf_q && !data_rd_ev && (obf_hold_q == 15'd0) && !kbd_empty;
     wire obf_pop_aux = !obf_q && !data_rd_ev && (obf_hold_q == 15'd0) &&  kbd_empty &&
                        (kbd_stg_cnt_q == 2'd0) && !ccb_q[5] && !aux_empty;
-    logic aux_fifo_clr;
+    logic kbd_fifo_clr, aux_fifo_clr;
 
     sio_fifo_m10k #(.WIDTH(8), .USE_MLAB(USE_MLAB)) u_kbd_fifo (
         .clk         (clk_cpu),
         .rst         (rst),
-        .clr         (1'b0),
+        .clr         (kbd_fifo_clr),
         .single_mode (1'b0),
         .push        (kbd_push_ev),
         .wdata       (kbd_stg_q[0]),
@@ -255,6 +255,10 @@ module kbc_8042 #(
     wire [7:0] mouse_id_byte = (mouse_id_q == 2'd1) ? 8'h03 : (mouse_id_q == 2'd2) ? 8'h04 : 8'h00;
 
     wire [7:0] status_val = {1'b0, 1'b0, auxb_q, 1'b1, status_a2_q, ccb_q[2], 1'b0, obf_q};
+    assign kbd_fifo_clr   = (cmd_wr_ev && (dec_c_act == CA_SELF)) ||
+                            (data_wr_ev && (host_pend_q == PEND_NONE) && (kbd_arg_q == 2'd0) &&
+                             ((dec_k_act == KA_RST) || (dec_k_act == KA_DEF) ||
+                              (dec_k_act == KA_SCN0) || (dec_k_act == KA_SCN1)));
     assign aux_fifo_clr   = data_wr_ev && (host_pend_q == PEND_WR_AUX_D) && (mouse_arg_q == 2'd0) &&
                             ((dec_a_act == AA_RST) || (dec_a_act == AA_DEF) || (dec_a_act == AA_REP0));
 
@@ -357,7 +361,7 @@ module kbc_8042 #(
             end
 
             // 2. Output buffer pop/refill.
-            if (data_rd_ev || (aux_fifo_clr && auxb_q)) begin
+            if (data_rd_ev || (aux_fifo_clr && auxb_q) || (kbd_fifo_clr && !auxb_q)) begin
                 obf_q <= 1'b0;
             end else if (obf_pop_kbd) begin
                 out_data_q <= kbd_head;
@@ -374,13 +378,15 @@ module kbc_8042 #(
                 status_a2_q <= 1'b1;
                 host_pend_q <= PEND_NONE;
                 if (dec_c_push) begin
-                    kbd_stg_cnt_q <= 2'd1;
+                    obf_q      <= 1'b1;
+                    auxb_q     <= 1'b0;
+                    if (dec_c_act == CA_SELF) kbd_stg_cnt_q <= 2'd0;
                     case (dec_c_sel)
-                        3'd1:    kbd_stg_q[0] <= ccb_q;
-                        3'd2:    kbd_stg_q[0] <= 8'h55;
-                        3'd3:    kbd_stg_q[0] <= 8'h80;
-                        3'd4:    kbd_stg_q[0] <= {out_port_q[7:2], a20_state_i, 1'b1};
-                        default: kbd_stg_q[0] <= 8'h00;
+                        3'd1:    out_data_q <= ccb_q;
+                        3'd2:    out_data_q <= 8'h55;
+                        3'd3:    out_data_q <= 8'h80;
+                        3'd4:    out_data_q <= {out_port_q[7:2], a20_state_i, 1'b1};
+                        default: out_data_q <= 8'h00;
                     endcase
                 end
                 case (dec_c_act)
@@ -536,7 +542,7 @@ module kbc_8042 #(
                 endcase
             end else if (ps2_key_ev && (kbd_stg_cnt_q == 2'd0)) begin
                 ps2_key_tog_q <= ps2_key_sync_q[1];
-                if (kbd_scan_en_q && !ccb_q[4]) begin
+                if (kbd_scan_en_q && !ccb_q[4] && (kbd_arg_q == 2'd0)) begin
                     if (ccb_q[6]) begin
                         if (ps2_key_d1_q[8]) begin
                             kbd_stg_q[0]  <= 8'hE0;
