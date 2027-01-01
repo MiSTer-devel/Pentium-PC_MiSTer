@@ -20,7 +20,7 @@ mkdir -p "$ROM_DIR"
 if [[ ! -d "$SRC_DIR/.git" ]]; then
     git clone --depth 1 --branch "$SEABIOS_REF" "$SEABIOS_REPO" "$SRC_DIR"
 else
-    git -C "$SRC_DIR" checkout -- src/hw/ata.c src/fw/shadow.c src/fw/pciinit.c scripts/buildversion.py
+    git -C "$SRC_DIR" checkout -- src/hw/ata.c src/fw/shadow.c src/fw/pciinit.c src/fw/pirtable.c scripts/buildversion.py
 fi
 
 cat > "${SRC_DIR}/.config" <<'EOF'
@@ -74,7 +74,7 @@ CONFIG_BOOT=y
 CONFIG_BOOTMENU=y
 CONFIG_PCIBIOS=y
 CONFIG_APMBIOS=y
-CONFIG_PNPBIOS=y
+# CONFIG_PNPBIOS is not set
 CONFIG_OPTIONROMS=y
 CONFIG_PMM=y
 CONFIG_PIRTABLE=y
@@ -236,6 +236,55 @@ if "PCI_DEVICE_ID_INTEL_82439TX" not in pci_txt:
     if n1 not in pci_txt:
         raise SystemExit("ERROR: pci_platform_tbl anchor not found in src/fw/pciinit.c")
     pci_p.write_text(pci_txt.replace(n1, p1, 1))
+
+pir_p = src / "src" / "fw" / "pirtable.c"
+pir_txt = pir_p.read_text()
+if ".dev = 11<<3" not in pir_txt:
+    old_slots = """        }, {
+            // 5th slot entry: 4th PCI slot
+            .dev = 5<<3,
+            .links = {
+                {.link = 0x60, .bitmap = 0xdef8}, // INTA#
+                {.link = 0x61, .bitmap = 0xdef8}, // INTB#
+                {.link = 0x62, .bitmap = 0xdef8}, // INTC#
+                {.link = 0x63, .bitmap = 0xdef8}, // INTD#
+            },
+            .slot_nr = 4,
+        }, {
+            // 6th slot entry: 5th PCI slot
+            .dev = 6<<3,
+            .links = {
+                {.link = 0x61, .bitmap = 0xdef8}, // INTA#
+                {.link = 0x62, .bitmap = 0xdef8}, // INTB#
+                {.link = 0x63, .bitmap = 0xdef8}, // INTC#
+                {.link = 0x60, .bitmap = 0xdef8}, // INTD#
+            },
+            .slot_nr = 5,
+        },"""
+    new_slots = """        }, {
+            // 5th slot entry: PCI SVGA 00:09.0 (INTA# -> PIRQA#)
+            .dev = 9<<3,
+            .links = {
+                {.link = 0x60, .bitmap = 0xdef8}, // INTA#
+                {.link = 0x61, .bitmap = 0xdef8}, // INTB#
+                {.link = 0x62, .bitmap = 0xdef8}, // INTC#
+                {.link = 0x63, .bitmap = 0xdef8}, // INTD#
+            },
+            .slot_nr = 4,
+        }, {
+            // 6th slot entry: PCI Ethernet 00:0B.0 (INTB# -> PIRQD#)
+            .dev = 11<<3,
+            .links = {
+                {.link = 0x62, .bitmap = 0xdef8}, // INTA#
+                {.link = 0x63, .bitmap = 0xdef8}, // INTB#
+                {.link = 0x60, .bitmap = 0xdef8}, // INTC#
+                {.link = 0x61, .bitmap = 0xdef8}, // INTD#
+            },
+            .slot_nr = 5,
+        },"""
+    if old_slots not in pir_txt:
+        raise SystemExit("ERROR: PIR_TABLE slot anchor not found in src/fw/pirtable.c")
+    pir_p.write_text(pir_txt.replace(old_slots, new_slots, 1))
 
 bv_p = src / "scripts" / "buildversion.py"
 bv_txt = bv_p.read_text()

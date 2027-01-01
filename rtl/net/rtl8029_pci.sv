@@ -57,10 +57,11 @@ module rtl8029_pci
         for (int i = 0; i < 256; i = i + 1) reg_shadow_ram[i] = 8'h00;
         reg_shadow_ram[8'h43] = 8'h46; reg_shadow_ram[8'h61] = 8'h46;
         reg_shadow_ram[8'h4A] = 8'h50; reg_shadow_ram[8'h4B] = 8'h43;
-        reg_shadow_ram[8'h62] = 8'h80; reg_shadow_ram[8'h74] = 8'h80;
+        reg_shadow_ram[8'h62] = 8'h80; reg_shadow_ram[8'h6F] = 8'h80;
         reg_shadow_ram[8'h64] = 8'h40;
-        reg_shadow_ram[8'h7E] = 8'h29; reg_shadow_ram[8'h7F] = 8'h08;
-        reg_shadow_ram[8'h80] = 8'h80;
+        reg_shadow_ram[8'h74] = 8'h80; reg_shadow_ram[8'h75] = 8'h01;
+        reg_shadow_ram[8'h7E] = 8'h29; reg_shadow_ram[8'h7F] = 8'h80;
+        reg_shadow_ram[8'h80] = 8'h80; reg_shadow_ram[8'h81] = 8'h01;
         reg_shadow_ram[8'h88] = 8'hEC; reg_shadow_ram[8'h89] = 8'h10;
         reg_shadow_ram[8'h8A] = 8'h29; reg_shadow_ram[8'h8B] = 8'h80;
         reg_shadow_ram[8'h8C] = 8'hEC; reg_shadow_ram[8'h8D] = 8'h10;
@@ -351,7 +352,7 @@ module rtl8029_pci
                     4'hF: begin
                         reg_wr_shadow_en   = 1'b1;
                         reg_wr_shadow_addr = {2'd2, 4'hF};
-                        reg_wr_shadow_data = {1'b0, wbyte0[6:0]};
+                        reg_wr_shadow_data = {1'b1, wbyte0[6:0]};
                     end
                     4'h3: begin
                         reg_wr_shadow_en   = 1'b1;
@@ -364,8 +365,11 @@ module rtl8029_pci
                 if (reg_off[3:0] != 4'h7) reg_wr_shadow_en = 1'b1;
             end
             2'd3: begin
-                if ((reg_off[3:0] >= 4'h4) && (reg_off[3:0] <= 4'h6))
+                if ((reg_off[3:0] >= 4'h4) && (reg_off[3:0] <= 4'h6)) begin
                     reg_wr_shadow_en = 1'b1;
+                    if (reg_off[3:0] == 4'h5)
+                        reg_wr_shadow_data = {wbyte0[7:5], 5'b000_01};
+                end
             end
             default: ;
         endcase

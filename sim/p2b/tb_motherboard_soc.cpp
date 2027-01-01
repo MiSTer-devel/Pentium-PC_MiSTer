@@ -1168,9 +1168,15 @@ int main(int argc, char** argv) {
     env.nic_w8(0x00, 0x21); // Page 0, STOP
     env.check(env.nic_r8(0x0A) == 0x50u && env.nic_r8(0x0B) == 0x43u, "T2: RTL8029AS Page 0 8029ID0=0x50 ('P'), 8029ID1=0x43 ('C')");
     env.nic_w8(0x00, 0xE1); // Page 3, STOP
-    env.check(env.nic_r8(0x0E) == 0x29u && env.nic_r8(0x0F) == 0x08u, "T2: RTL8029AS Page 3 8029ASID0=0x29, 8029ASID1=0x08");
+    env.check(env.nic_r8(0x0E) == 0x29u && env.nic_r8(0x0F) == 0x80u, "T2: RTL8029AS Page 3 8029ASID0=0x29, 8029ASID1=0x80");
     env.nic_w8(0x01, 0xC0); // 9346CR
-    env.check(env.nic_r8(0x01) == 0xC0u && env.nic_r8(0x04) == 0x80u, "T2: RTL8029AS Page 3 9346CR & CONFIG1 readback");
+    env.check(env.nic_r8(0x01) == 0xC0u && env.nic_r8(0x04) == 0x80u && env.nic_r8(0x05) == 0x01u,
+              "T2: RTL8029AS Page 3 9346CR, CONFIG1=0x80 & CONFIG2=0x01 (BSEL=01) readback");
+    env.nic_w8(0x05, 0xC0); // Set media bits [7:6], verify BSEL[1:0]=01 stays read-only
+    env.check(env.nic_r8(0x05) == 0xC1u, "T2: RTL8029AS Page 3 CONFIG2 preserves read-only BSEL=01 on media write");
+    env.nic_w8(0x05, 0x00);
+    env.nic_w8(0x00, 0xA1); // Page 2, STOP
+    env.check((env.nic_r8(0x0F) & 0x80u) == 0x80u, "T2: RTL8029AS Page 2 IMR[7] unimplemented bit reads 1");
 
     // =========================================================================
     // TEST 3: Concurrent Multi-Master DDR3 Burst Stress
@@ -1656,12 +1662,12 @@ int main(int argc, char** argv) {
         env.check(gmac_ok, "T6b-gmac: MB_POLL_PMAC automatically published valid GUEST_MAC to 0x1FF0_0030");
     }
 
-    // Verify RTL8029AS Chip IDs (Page 0 'P','C' + Page 3 0x29,0x08) and 93C46 serial EEPROM bit-bang
+    // Verify RTL8029AS Chip IDs (Page 0 'P','C' + Page 3 0x29,0x80) and 93C46 serial EEPROM bit-bang
     {
         env.nic_w8(0x00, 0x21); // Page 0
         bool id0_ok = (env.nic_r8(0x0A) == 0x50u && env.nic_r8(0x0B) == 0x43u);
         env.nic_w8(0x00, 0xE1); // Page 3
-        bool id3_ok = (env.nic_r8(0x0E) == 0x29u && env.nic_r8(0x0F) == 0x08u);
+        bool id3_ok = (env.nic_r8(0x0E) == 0x29u && env.nic_r8(0x0F) == 0x80u);
         auto ee_read16 = [&](uint8_t word_addr) -> uint16_t {
             env.nic_w8(0x01, 0x80u); // EEM=10, CS=0
             env.nic_w8(0x01, 0x88u); // EEM=10, CS=1, SK=0
@@ -1681,15 +1687,17 @@ int main(int argc, char** argv) {
             env.nic_w8(0x01, 0x00u); // EEM=00
             return val;
         };
+        uint16_t ee0 = ee_read16(0);
         uint16_t ee1 = ee_read16(1), ee2 = ee_read16(2), ee3 = ee_read16(3);
         uint16_t ee4 = ee_read16(4), ee5 = ee_read16(5);
-        bool ee_ok = (ee1 == (uint16_t(host_mac[0]) | (uint16_t(host_mac[1]) << 8))) &&
+        bool ee_ok = (ee0 == 0x0180u) &&
+                     (ee1 == (uint16_t(host_mac[0]) | (uint16_t(host_mac[1]) << 8))) &&
                      (ee2 == (uint16_t(host_mac[2]) | (uint16_t(host_mac[3]) << 8))) &&
                      (ee3 == (uint16_t(host_mac[4]) | (uint16_t(host_mac[5]) << 8))) &&
                      (ee4 == 0x10ECu) && (ee5 == 0x8029u);
         env.nic_w8(0x00, 0x21); // Back to Page 0
         env.check(id0_ok && id3_ok && ee_ok,
-                  "T6b-9346: RTL8029AS ID0/1 ('P','C'), ASID (0x29,0x08), & 93C46 EEPROM MAC/VID:DID verified");
+                  "T6b-9346: RTL8029AS ID0/1 ('P','C'), ASID (0x29,0x80), & 93C46 EEPROM CONFIG/MAC/VID:DID verified");
     }
 
     // Verify stopped-NIC DDR3 poll backoff (~1.6 ms = 65,535 pci_ce cycles once pmac_ready_q==1 && cr_stp_q==1)

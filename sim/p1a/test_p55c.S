@@ -2299,6 +2299,104 @@ t13_isr_int42:
     cmpl $0x0F, t13_step_mask
     jne fail_t13
 
+    /* (E) 16-bit Ring-3 fstr (F3 67 66 AB = rep stosd es:[edi]) hitting L1I SMC
+     *     on page 0x00090000 followed by demand-paged #PF on page 0x00091000,
+     *     plus Table 14-3 serial Contributory (#GP) -> #PF exception delivery */
+    call setup_idt
+    movl $(t13_isr_int43), %eax
+    movw %ax,     (0x00022000 + 0x43 * 8 + 0)
+    movw $0x0008, (0x00022000 + 0x43 * 8 + 2)
+    movw $0xEE00, (0x00022000 + 0x43 * 8 + 4)
+    shrl $16, %eax
+    movw %ax,     (0x00022000 + 0x43 * 8 + 6)
+
+    /* Seed L1I with code lines across physical page 0x00090000 (0x00090000 & 0x00090FE0) */
+    movb $0xC3, 0x00090000
+    movb $0xC3, 0x00090FE0
+    movb $0xC3, 0x00090FFC
+    movl $0x00090007, (0x00029000 + 0x90 * 4)
+    movl $0x00000000, (0x00029000 + 0x91 * 4) /* Page 0x00091000 Not Present */
+    movl $0x00028000, %eax
+    movl %eax, %cr3
+    movl %cr0, %eax
+    orl  $0x80010000, %eax          /* CR0.PG=1, CR0.WP=1 */
+    movl %eax, %cr0
+    call *t13_l1i_seed0_ptr
+    call *t13_l1i_seed1_ptr
+    call *t13_l1i_seed2_ptr
+
+    movl $0, exc_seen_vec
+    movl $(0x00029000 + 0x91 * 4), pf_fix_pte_addr
+    movl $0x00091007,              pf_fix_pte_val
+
+    /* Drop to 16-bit Ring-3 CS=0x009B (D=0, CPL=3), SS=0x0063, SP=0x3000 */
+    pushl $0x00000063
+    pushl $0x00003000
+    pushl $0x00003002
+    pushl $0x0000009B
+    pushl $t13_r3_16_fstr_pf
+    iretl
+
+t13_isr_int43:
+    movw $0x0010, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    movl $0x0001F000, %esp
+    cmpl $14, exc_seen_vec
+    jne fail_t13
+    cmpl $6, exc_seen_err           /* User write not-present #PF (U=1, W=1, P=0) */
+    jne fail_t13
+    cmpl $0xA55A1234, 0x00090000
+    jne fail_t13
+    cmpl $0xA55A1234, 0x00090FFC
+    jne fail_t13
+    cmpl $0xA55A1234, 0x00091000
+    jne fail_t13
+    cmpl $0xA55A1234, 0x00091FFC
+    jne fail_t13
+
+    /* (F) Serial Contributory (#GP) -> #PF delivery (Intel Vol. 3 Table 14-3):
+     *     Place an LDT at 0x00092000 containing Ring-0 32-bit CS 0x0004 (flat 4 GB),
+     *     point IDT[13] (#GP) to 0x0004:isr_gp, mark PT0[0x92] Not Present, and raise #GP! */
+    movl $0x00092007, (0x00029000 + 0x92 * 4)
+    movl %cr3, %eax
+    movl %eax, %cr3
+    movl $0x0000FFFF, 0x00092000    /* LDT[0] (sel 0x0004): Ring-0 32-bit flat CS */
+    movl $0x00CF9A00, 0x00092004
+    /* Point GDT 0x80 (LDT_JEMM) base to 0x00092000 and load LDTR = 0x0080 */
+    movw $0x2000, (gdt_table + 0x80 + 2)
+    movb $0x09,   (gdt_table + 0x80 + 4)
+    movw $0x0080, %ax
+    lldt %ax
+    movw $0x0004, (0x00022000 + 13 * 8 + 2) /* IDT[13].sel = LDT 0x0004 */
+
+    /* Unmap LDT page 0x00092000 and arm #PF handler to map it back in on serial #PF */
+    movl $0x00000000, (0x00029000 + 0x92 * 4)
+    movl %cr3, %eax
+    movl %eax, %cr3
+    movl $0, exc_seen_vec
+    movl $(0x00029000 + 0x92 * 4), pf_fix_pte_addr
+    movl $0x00092007,              pf_fix_pte_val
+    movl $t13_after_serial_gp_pf,  exc_resume_eip
+    movw $0xFFF8, %ax
+    movw %ax, %gs                   /* Beyond GDT limit -> Contributory #GP -> LDT #PF -> #GP! */
+    jmp fail_t13
+
+t13_after_serial_gp_pf:
+    ljmpl $0x0008, $t13_serial_gp_pf_cs_ok
+t13_serial_gp_pf_cs_ok:
+    cmpl $13, exc_seen_vec
+    jne fail_t13
+    movl %cr2, %eax
+    cmpl $0x00092000, %eax          /* CR2 holds serial #PF address on LDT[0] */
+    jne fail_t13
+    xorw %ax, %ax
+    lldt %ax
+    movl %cr0, %eax
+    andl $0x7FFEFFFF, %eax          /* Disable paging cleanly */
+    movl %eax, %cr0
+
     PASS 13
     /* Signal all tests complete! */
     PASS 0xFFFF
@@ -2325,6 +2423,24 @@ t12_code16_on_ss32:
 
 t12_code16_retf_8000:
     lret $0x8000
+
+t13_code16_retf_done_pad:
+    /* 16-bit Ring-3 fstr + L1I SMC + demand-paged #PF regression (mirrors Win95 KRNL386 gzero) */
+t13_r3_16_fstr_pf:
+    movw $0x0033, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movl $0xA55A1234, %eax
+    movl $0x00090000, %edi
+    movl $2048, %ecx
+    cld
+    .byte 0xF3, 0x67, 0x66, 0xAB    /* rep stosd %eax, %es:(%edi) */
+    testl %ecx, %ecx
+    jnz t13_fail16
+    cmpl $0x00092000, %edi
+    jne t13_fail16
+    int $0x43
+    jmp t13_fail16
 
 /* Test 13 16-bit Ring-3 & Ring-0 handlers (16-bit TSS 0x88, Ring-0 SS0=0x90:0x30A8) */
 t13_r3_16_entry:
@@ -2955,8 +3071,11 @@ t12_jemm_mode:   .long 0
 t12_jemm_pf_ok:  .long 0
 t12_jemm_gp_ok:  .long 0
 t12_jemm_p2_ok:  .long 0
-t13_step_mask:   .long 0
-t12_last_vec:    .byte 0xFF
+t13_step_mask:      .long 0
+t13_l1i_seed0_ptr:  .long 0x00090000
+t13_l1i_seed1_ptr:  .long 0x00090FE0
+t13_l1i_seed2_ptr:  .long 0x00090FFC
+t12_last_vec:       .byte 0xFF
 
 /* ============================================================================
  * Reset Vector at 0xFFFF_FFF0 (CS.base = 0xFFFF_0000, EIP = 0xFFF0)

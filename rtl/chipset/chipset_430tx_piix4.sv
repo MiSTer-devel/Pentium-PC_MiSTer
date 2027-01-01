@@ -253,7 +253,10 @@ module chipset_430tx_piix4
 
     // Award TX97-X maps 00:0B.0 INTB# -> PIRQC# and 00:09.0 INTA# -> PIRQD# with PIRQA# disabled,
     // whereas SeaBIOS enables PIRQA# for 00:09.0 INTA# and PIRQD# for 00:0B.0 INTB# with PIRQC# disabled.
-    wire tx97_pirq_swizzle = pirqrc_q[0][7] && !pirqrc_q[2][7];
+    // Freeze the routing polarity once BIOS locks PAM0 (0xF0000..0xFFFFF) read-only before boot.
+    logic tx97_pirq_swizzle_q;
+    wire  pam0_ro_locked    = pam_q[0][4] && !pam_q[0][5];
+    wire  tx97_pirq_swizzle = pam0_ro_locked ? tx97_pirq_swizzle_q : (pirqrc_q[0][7] && !pirqrc_q[2][7]);
 
     piix4_pic_pit #(
         .DOS_ULTIMATE (DOS_ULTIMATE)
@@ -1047,8 +1050,9 @@ module chipset_430tx_piix4
             esmramc_q       <= 8'h00;
             smram_q         <= 8'h02;
 
-            xbcs_bioswe_q   <= 1'b0;
-            xbcs_ebios_q    <= 1'b1;
+            xbcs_bioswe_q       <= 1'b0;
+            xbcs_ebios_q        <= 1'b1;
+            tx97_pirq_swizzle_q <= 1'b0;
             for (int i = 0; i < 4; i = i + 1) pirqrc_q[i] <= 8'h80;
 
             ide_io_en_q     <= 1'b1;
@@ -1120,6 +1124,8 @@ module chipset_430tx_piix4
             vf_wr_skid_v_q       <= 1'b0;
         end else begin
             inta_req <= 1'b0;
+            if (!pam0_ro_locked)
+                tx97_pirq_swizzle_q <= pirqrc_q[0][7] && !pirqrc_q[2][7];
             if (DOS_ULTIMATE) begin
                 case ({vf_wr_valid_q, vf_wr_skid_v_q, vf_wr_pop, vf_wr_push})
                     4'b00_0_1,

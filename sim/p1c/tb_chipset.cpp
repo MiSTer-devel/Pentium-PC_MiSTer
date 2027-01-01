@@ -1936,7 +1936,24 @@ int main(int argc, char** argv) {
         env.io_outb(0x0020, 0x20u);
         for (int i = 0; i < 8; ++i) env.tick();
 
+        // Case 3: Once BIOS locks PAM0 (0x59[5:4]=01) read-only, OS PCI IRQ steering
+        // writes (e.g. disabling PIRQA# while enabling PIRQC#) must not flip tx97_pirq_swizzle.
+        uint8_t saved_pam0 = env.pci_cfg_rd8(0, 0, 0, 0x59);
+        env.pci_cfg_wr8(0, 0, 0, 0x59, 0x10u); // PAM0 read-only shadow lock
+        env.pci_cfg_wr8(0, 1, 0, 0x60, 0x80u); // PIRQA# disabled by OS IRQ steering
+        env.pci_cfg_wr8(0, 1, 0, 0x62, 0x0Au); // PIRQC# enabled by OS IRQ steering
+
+        env.dut.pirq_n = 0x7u; // pirq_n[3]=0 must stay on PIRQD# -> IRQ11 (0x73), not swizzle to PIRQC#
+        for (int i = 0; i < 16 && !env.dut.sb_intr; ++i) env.tick();
+        uint8_t locked_nic_vec = env.dut.sb_intr ? env.host_inta() : 0xFFu;
+        env.dut.pirq_n = 0xFu;
+        env.io_outb(0x00A0, 0x20u);
+        env.io_outb(0x0020, 0x20u);
+        for (int i = 0; i < 8; ++i) env.tick();
+
+        env.pci_cfg_wr8(0, 0, 0, 0x59, saved_pam0);
         env.pci_cfg_wr8(0, 1, 0, 0x60, 0x80u);
+        env.pci_cfg_wr8(0, 1, 0, 0x62, 0x80u);
         env.pci_cfg_wr8(0, 1, 0, 0x63, 0x80u);
         env.io_outb(0x04D1, saved_elcr2);
         env.io_outb(0x00A1, saved_imr_s);
@@ -1944,8 +1961,9 @@ int main(int argc, char** argv) {
 
         env.check(award_nic_vec == 0x73u && award_nic_clr &&
                   award_vga_vec == 0x72u && award_vga_clr &&
-                  sea_vga_vec == 0x72u && sea_nic_vec == 0x73u,
-                  "T15d: Award TX97-X tx97_pirq_swizzle (PIRQC#/D#) & SeaBIOS (PIRQA#/D#) route VGA/NIC IRQs cleanly");
+                  sea_vga_vec == 0x72u && sea_nic_vec == 0x73u &&
+                  locked_nic_vec == 0x73u,
+                  "T15d: Award TX97-X tx97_pirq_swizzle (PIRQC#/D#), SeaBIOS (PIRQA#/D#) & PAM0 lock verified");
     }
 
 #if defined(DOS_ULTIMATE) && DOS_ULTIMATE
@@ -2489,15 +2507,15 @@ int main(int argc, char** argv) {
 
         uint64_t sb_e000 = env.mem_read64(0xFFFE0000u);
         uint64_t sb_efff = env.mem_read64(0xFFFEFFF8u);
-        uint64_t sb_act0 = env.ddr_peek64(DDR3_BIOS_BASE + (0x30500u >> 3));
+        uint64_t sb_act0 = env.ddr_peek64(DDR3_BIOS_BASE + (0x305A0u >> 3));
         uint64_t sb_rst0 = env.mem_read64(0xFFFFFFF0u);
         uint64_t sb_rst1 = env.mem_read64(0xFFFFFFF8u);
         env.check(up_guard < 1000000 && lo192k_zero && e000_zero &&
                   sb_e000 == 0ULL && sb_efff == 0ULL && file_match_ok &&
-                  fnv32 == 0x93AB015Du && fnv64 == 0x1E72DE88F12B731DULL && crc32 == 0xDA37DB31u &&
+                  fnv32 == 0x44C0D857u && fnv64 == 0x6593E3FB32AF3F57ULL && crc32 == 0x580A25FCu &&
                   sb_act0 == 0x000000C80000008EULL &&
                   sb_rst0 == 0x2F3630F000E05BEAULL && sb_rst1 == 0x00FC0039392F3332ULL,
-                  "T18a: Cold boot unpacks exact 64 KB Socket 7 SeaBIOS (0x30500..0x3FFFF) with 0x00000..0x2FFFF (C000-EFFF) 100% zero");
+                  "T18a: Cold boot unpacks exact 64 KB Socket 7 SeaBIOS (0x305A0..0x3FFFF) with 0x00000..0x2FFFF (C000-EFFF) 100% zero");
 
         // Warm reset (por_rst=0) must preserve unpacked SeaBIOS without re-unpacking
         env.reset(/*ram_sz=3*/ 3, /*id_440fx=*/ 0, seed_rtc, /*is_por=*/ false);

@@ -99,6 +99,7 @@ module p55c_core
     logic [31:0] exc_eip_q;
     logic        exc_is_sw_q;
     logic        in_exc_deliv_q;
+    logic [1:0]  exc_cls_q;
     logic        in_df_deliv_q;
     logic        gate_is_32_q;
     logic        gate_is_int_q;
@@ -281,7 +282,7 @@ module p55c_core
     ) u_btb (
         .clk_cpu          (clk_cpu),
         .rst              (hard_rst),
-        .flush_all        (tlb_flush_all || invlpg_pulse || l1i_inv_all || smc_flush_q || wb_smc_trig || btb_cs_flush_q),
+        .flush_all        (tlb_flush_all || invlpg_pulse || l1i_inv_all || smc_flush_q || smc_hit_pulse || wb_smc_trig || btb_cs_flush_q),
         .inv_one_en       (dec_btb_recover || btb_stale_flush_q),
         .inv_one_idx      (dec_btb_recover ? iq_pred_btb_idx_q : btb_stale_idx_q),
         .inv_dma_en       (dma_btb_flush_q),
@@ -4570,6 +4571,10 @@ module p55c_core
         end
     end
 
+    function automatic logic is_contrib_exc(input logic [7:0] v);
+        return (v == EXC_DE) || (v == EXC_TS) || (v == EXC_NP) || (v == EXC_SS) || (v == EXC_GP);
+    endfunction
+
     wire take_smi    = smi_pend_q && !in_smm_q && !ss_shadow_q;
     wire take_tf_db  = !take_smi && tf_trap_pend_q && !in_smm_q && !ss_shadow_q;
     wire take_nmi    = !take_smi && !take_tf_db && nmi_pend_q && !nmi_masked_q && !in_smm_q && !ss_shadow_q;
@@ -4577,7 +4582,8 @@ module p55c_core
     assign wb_any_async_c = init_pend_q ||
                             (!in_smm_q && !ss_shadow_q && (smi_pend_q || tf_trap_pend_q || (nmi_pend_q && !nmi_masked_q))) ||
                             (intr_in_q && eflags_if_fast_q && !int_shadow_q);
-    assign wb_smc_trig = (smc_flush_q || (smc_hit_pulse && !in_exc_deliv_q)) && !wb_in_uops_q;
+    assign wb_smc_trig = (smc_flush_q || (smc_hit_pulse && !in_exc_deliv_q)) &&
+                         !wb_in_uops_q && !urom_active_q && !fstr_active_q && !in_exc_deliv_q;
     assign wb_async_pend = !urom_active_q && !fstr_active_q && wb_any_async_c;
 
     // 1-M10K (128 x 32-bit = 4,096 4KB pages) inclusive L1I code-residence bitmap filter.
@@ -5029,6 +5035,7 @@ module p55c_core
             exc_eip_q         <= 32'd0;
             exc_is_sw_q       <= 1'b0;
             in_exc_deliv_q    <= 1'b0;
+            exc_cls_q         <= 2'd0;
             in_df_deliv_q     <= 1'b0;
             gate_is_32_q      <= 1'b0;
             gate_is_int_q     <= 1'b0;
@@ -5073,7 +5080,7 @@ module p55c_core
             end
             wb_smc_wait_q  <= 1'b0;
             btb_cs_flush_q <= 1'b0;
-            if (wb_st_q == WB_IDLE && wb_smc_trig) begin
+            if (pipe_flush_wb) begin
                 smc_flush_q <= 1'b0;
             end else if (smc_hit_pulse && !in_exc_deliv_q) begin
                 smc_flush_q <= 1'b1;
@@ -5097,7 +5104,7 @@ module p55c_core
                             int_shadow_q   <= 1'b0;
                             ss_shadow_q    <= 1'b0;
                             tf_trap_pend_q <= 1'b0;
-                            if (!in_exc_deliv_q && !cs_ss_mod_q) begin
+                            if (!cs_ss_mod_q) begin
                                 gpr_q[4] <= ckpt_esp_q;
                             end
                             if (in_df_deliv_q) begin
@@ -5105,12 +5112,24 @@ module p55c_core
                                 wb_spec_is_shut_q <= 1'b1;
                                 wb_st_q           <= WB_SPEC_WAIT;
                             end else if (in_exc_deliv_q) begin
-                                exc_vec_q     <= EXC_DF;
-                                exc_err_q     <= 16'd0;
-                                exc_has_err_q <= 1'b1;
-                                exc_eip_q     <= arch_eip_q;
-                                exc_is_sw_q   <= 1'b0;
-                                in_df_deliv_q <= 1'b1;
+                                automatic logic nxt_pf      = (ex_wb_q.fault_vec == EXC_PF);
+                                automatic logic nxt_contrib = is_contrib_exc(ex_wb_q.fault_vec);
+                                if (nxt_pf) cr2_q <= ex_wb_q.mem_paddr;
+                                if (((exc_cls_q == 2'd2) && (nxt_pf || nxt_contrib)) ||
+                                    ((exc_cls_q == 2'd1) && nxt_contrib)) begin
+                                    exc_vec_q     <= EXC_DF;
+                                    exc_err_q     <= 16'd0;
+                                    exc_has_err_q <= 1'b1;
+                                    exc_eip_q     <= arch_eip_q;
+                                    exc_is_sw_q   <= 1'b0;
+                                    in_df_deliv_q <= 1'b1;
+                                end else begin
+                                    exc_vec_q     <= ex_wb_q.fault_vec;
+                                    exc_err_q     <= ex_wb_q.fault_err;
+                                    exc_has_err_q <= ex_wb_q.fault_has_err;
+                                    exc_is_sw_q   <= 1'b0;
+                                    exc_cls_q     <= nxt_pf ? 2'd2 : (nxt_contrib ? 2'd1 : 2'd0);
+                                end
                             end else begin
                                 exc_vec_q      <= ex_wb_q.fault_vec;
                                 exc_err_q      <= ex_wb_q.fault_err;
@@ -5118,6 +5137,8 @@ module p55c_core
                                 exc_eip_q      <= ex_wb_q.inst_eip;
                                 exc_is_sw_q    <= 1'b0;
                                 in_exc_deliv_q <= 1'b1;
+                                exc_cls_q      <= (ex_wb_q.fault_vec == EXC_PF)    ? 2'd2 :
+                                                  is_contrib_exc(ex_wb_q.fault_vec) ? 2'd1 : 2'd0;
                                 if (ex_wb_q.fault_vec == EXC_PF) cr2_q <= ex_wb_q.mem_paddr;
                                 if (ex_wb_q.fault_vec == EXC_DB) begin
                                     dr6_q[13] <= 1'b1;
@@ -5152,6 +5173,7 @@ module p55c_core
                             in_smm_q          <= 1'b0;
                             nmi_masked_q      <= 1'b0;
                             in_exc_deliv_q    <= 1'b0;
+                            exc_cls_q         <= 2'd0;
                             in_df_deliv_q     <= 1'b0;
                             arch_eip_q        <= 32'h0000_FFF0;
                             eflags_q          <= 32'h0000_0002;
@@ -5195,6 +5217,7 @@ module p55c_core
                                     in_smm_q          <= 1'b0;
                                     nmi_masked_q      <= 1'b0;
                                     in_exc_deliv_q    <= 1'b0;
+                                    exc_cls_q         <= 2'd0;
                                     in_df_deliv_q     <= 1'b0;
                                     arch_eip_q        <= 32'h0000_FFF0;
                                     eflags_q          <= 32'h0000_0002;
@@ -5243,6 +5266,7 @@ module p55c_core
                                 exc_eip_q       <= arch_eip_q;
                                 exc_is_sw_q     <= 1'b0;
                                 in_exc_deliv_q  <= 1'b1;
+                                exc_cls_q       <= 2'd0;
                             end else if (take_nmi) begin
                                 wb_in_uops_q   <= 1'b0;
                                 nmi_pend_q     <= 1'b0;
@@ -5363,6 +5387,7 @@ module p55c_core
                             tf_trap_pend_q <= 1'b1;
                         end
                         in_exc_deliv_q <= 1'b0;
+                        exc_cls_q      <= 2'd0;
                         in_df_deliv_q  <= 1'b0;
                         if (rep_resume_q || ex_wb_q.rep_yield) begin
                             rep_resume_q <= 1'b0;

@@ -63,8 +63,10 @@ The core includes a Realtek RTL8029AS PCI Ethernet controller (PCI ID 10EC:8029)
 
 - Installing from CD-ROM (`.iso`, `.cue`/`.bin`, `.chd`): Retail and OEM Windows 95 discs are not El Torito bootable, so mount a DOS or Windows 95 startup floppy on Floppy A:, a blank fixed-size `.vhd` on IDE 0-0:, and the Windows 95 CD image on IDE 1-0:. When booting an OEM startup disk with multiple CD-ROM driver choices, select the generic ATAPI IDE option (such as Option 1, Load NEC IDE CDROM driver, on the OSR 2 boot disk; vendor-locked Toshiba and Hitachi options reject standard ATAPI drives). Partition the drive with `FDISK`, reboot, format with `FORMAT C:`, and run `D:\WIN95\SETUP.EXE`. When Setup finishes copying files and prompts for its first restart, open the OSD (F12), open Floppy A:, and press Backspace to unmount the boot floppy so the system boots from `C:` into Phase 2 hardware setup.
 - Graphics acceleration: Windows 95 OSR 2 automatically installs its inbox accelerated Tseng display driver (`tseng.drv` / `tseng.vxd`) during setup, providing hardware-accelerated 2D fills, BitBLT, text expansion, and hardware cursor out of the box. Installing the retail Tseng Labs ET6000 Windows 95 display driver enables full ET6000 2D acceleration (including Bresenham line draw, horizontal StretchBlt, trapezoid fills, 8x8 pattern fills, and 24/32-bpp TrueColor modes) across up to 4 MB of video memory.
-- Networking on fresh installs: Fresh Windows 95 installs detect the PCI bus, PIIX3 IDE/ATAPI channels, Sound Blaster 16 PnP audio, and PCI Ethernet Controller automatically; point the driver wizard to the inbox Realtek RTL8029 driver on the Windows 95 CD under `DRIVERS\NETLAN\RTL8029` (`NETRT.INF` / `RTL8029.SYS`).
-- Migrating existing 486 hard disk images: Hard disk images migrated from a non-PCI 486 installation do not enumerate PCI devices until hardware detection runs. Open Control Panel -> Add New Hardware and run automatic detection so Windows 95 installs PCI bus support, protected-mode dual-FIFO IDE controllers (enabling the ATAPI CD-ROM), and the Realtek RTL8029 Ethernet Adapter. Alternatively, set OSD ISA NE2000 (0x300) to IRQ 10 and add Windows 95's built-in Novell/Anthem NE2000 adapter at I/O 0300-031F, IRQ 10.
+- Networking in Windows 95 and Windows 98:
+  - Realtek RTL8029AS PCI driver (default, with OSD ISA NE2000 set to Off): Windows 98 and 98 SE include an inbox Realtek RTL8029 PCI driver out of the box, whereas Windows 95 does not include an RTL8029 driver on the Microsoft CD and detects the card as PCI Ethernet Controller. Mount a Realtek RTL8029AS Windows 95 driver floppy or ISO and point the driver wizard to the `WIN95` folder (`NETRTP.INF` / NDIS4 `RTL8029.SYS`) on Windows 95 OSR 2 (4.00.950 B/C), or to the `WIN95\WIN95A` subfolder (NDIS3 `RTL8029.SYS`) on original Windows 95 and 95A (4.00.950/950a); if file copying defaults to `A:\` when installing from an ISO on `D:`, re-enter `D:\WIN95` at the `Copy files from:` prompt. In the Network Configuration tab that opens next, click Add -> Protocol -> Microsoft -> TCP/IP for DHCP and Internet access (Windows 95 only adds IPX/SPX and NetBEUI by default), keeping the Windows 95 CD or `C:\WINDOWS\OPTIONS\CABS` available so Windows can unpack its system networking `.CAB` files before rebooting.
+  - Inbox ISA NE2000 fallback (no separate NIC driver disk required): If a Realtek driver disk is not handy on Windows 95, set OSD ISA NE2000 (0x300) to IRQ 10 and add Novell / Eagle -> Novell/Anthem NE2000 at I/O 0300-031F, IRQ 10 through Control Panel -> Network -> Add -> Adapter (or Add New Hardware). Leave OSD ISA NE2000 (0x300) set to Off whenever using the PCI RTL8029AS driver so Windows does not load both drivers against the same controller.
+- Migrating existing 486 hard disk images: Hard disk images migrated from a non-PCI 486 installation do not enumerate PCI devices until hardware detection runs. Open Control Panel -> Add New Hardware and run automatic detection so Windows 95 installs PCI bus support, protected-mode dual-FIFO IDE controllers (enabling the ATAPI CD-ROM), and the PCI Ethernet Controller (or use the OSD ISA NE2000 IRQ 10 option above).
 
 ## Turbo Modes (85 to 120 MHz)
 
@@ -93,7 +95,7 @@ Caveats and tradeoffs when using Turbo modes:
 | PCI Ratio | 2:1 (Auto), Force 3:1 | Synchronous PCI clock divider relative to CPU clock |
 | Fast VGA A0000 WC | Off (default), On | Enables write-combining across 0xA0000-0xAFFFF for faster Mode 13h writes (Off preserves strict planar Mode-X read/write ordering) |
 | Ethernet Link | Shared (eth0), Dedicated (eth1), MACVLAN, TAP | Host Linux network bridge mode for the virtual Ethernet controller |
-| ISA NE2000 (0x300) | Off (default), IRQ 10, IRQ 9, IRQ 3 | Exposes an ISA NE2000 port/IRQ alias at 0x300-0x31F for legacy DOS drivers |
+| ISA NE2000 (0x300) | Off (default), IRQ 10, IRQ 9, IRQ 3 | Exposes an ISA NE2000 port/IRQ alias at 0x300-0x31F for legacy DOS and inbox Windows 95 NE2000 drivers (keep Off when using the PCI RTL8029 driver) |
 | Shared Folder | On (default), Off | Enables the uncacheable 0xCE000-0xCFFFF mailbox for DOS `MISTERFS.EXE` |
 | Aspect Ratio | Original (4:3), Full Screen, [ARC1], [ARC2] | Display aspect control |
 | Scale | Normal, V-Integer, Narrower/Wider HV-Integer | HDMI integer scaling mode |
@@ -119,14 +121,14 @@ Graphics run on a Tseng Labs ET6000 PCI accelerator (`rtl/video/et6000_*.sv`) ba
 
 ## Cyclone V Fit and 4-Corner Timing
 
-Synthesized and fitted with Quartus Prime 17.0.2 Lite Edition for the DE10-Nano Cyclone V SE (5CSEBA6U23I7, SEED 87, multicorner TimeQuest analysis enabled across Slow/Fast 1100mV -40 C and 100 C, 0 M10K inference drops, Silicon DRC 0 errors).
+Synthesized and fitted with Quartus Prime 17.0.2 Lite Edition for the DE10-Nano Cyclone V SE (5CSEBA6U23I7, SEED 20, multicorner TimeQuest analysis enabled across Slow/Fast 1100mV -40 C and 100 C, 0 M10K inference drops, Silicon DRC 0 errors).
 
 ### Resource Utilization
 
 | Resource | Used | Available | Utilization |
 | --- | ---: | ---: | ---: |
-| Logic Utilization (ALMs) | 41,373 | 41,910 | 98.72% |
-| Total Registers | 39,409 | — | — |
+| Logic Utilization (ALMs) | 41,369 | 41,910 | 98.71% |
+| Total Registers | 39,532 | — | — |
 | M10K RAM Blocks | 553 | 553 | 100.00% |
 | Block Memory Bits | 4,417,775 | 5,662,720 | 78.02% |
 | DSP Blocks | 45 | 112 | 40.18% |
@@ -136,15 +138,15 @@ Synthesized and fitted with Quartus Prime 17.0.2 Lite Edition for the DE10-Nano 
 
 | Clock Domain | Frequency | Worst Setup Slack | Worst Hold Slack | Setup TNS | Hold TNS |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| clk_cpu (P55C, FPU/MMX, L1/L2, Chipset, DDR3) | 80.000 MHz | +0.033 ns | +0.077 ns | 0.000 ns | 0.000 ns |
-| pll_vram (ET6000 SDRAM & Pixel Scanout) | 108.000 MHz | +0.266 ns | +0.114 ns | 0.000 ns | 0.000 ns |
-| sdram_clk_pin (External SDRAM Pad I/O) | 108.000 MHz | +1.390 ns | +1.899 ns | 0.000 ns | 0.000 ns |
-| pll_hdmi (1080p60 HDMI Scaler) | 148.500 MHz | +0.099 ns | +0.124 ns | 0.000 ns | 0.000 ns |
-| h2f_user0_clk (HPS Control) | 100.000 MHz | +1.792 ns | +0.165 ns | 0.000 ns | 0.000 ns |
-| pll_aud_inst (SB16 & OPL3 Audio Synthesis) | 45.158 MHz | +2.674 ns | +0.114 ns | 0.000 ns | 0.000 ns |
-| pll_audio (I2S / SPDIF Audio Out) | 24.576 MHz | +13.843 ns | +0.120 ns | 0.000 ns | 0.000 ns |
-| FPGA_CLK1_50 / FPGA_CLK2_50 | 50.000 MHz | +5.704 ns | +0.121 ns | 0.000 ns | 0.000 ns |
-| Design-Wide Worst-Case | — | +0.033 ns | +0.077 ns | 0.000 ns | 0.000 ns |
+| clk_cpu (P55C, FPU/MMX, L1/L2, Chipset, DDR3) | 80.000 MHz | +0.110 ns | +0.106 ns | 0.000 ns | 0.000 ns |
+| pll_vram (ET6000 SDRAM & Pixel Scanout) | 108.000 MHz | +0.427 ns | +0.100 ns | 0.000 ns | 0.000 ns |
+| sdram_clk_pin (External SDRAM Pad I/O) | 108.000 MHz | +1.279 ns | +1.950 ns | 0.000 ns | 0.000 ns |
+| pll_hdmi (1080p60 HDMI Scaler) | 148.500 MHz | +0.078 ns | +0.121 ns | 0.000 ns | 0.000 ns |
+| h2f_user0_clk (HPS Control) | 100.000 MHz | +1.660 ns | +0.141 ns | 0.000 ns | 0.000 ns |
+| pll_aud_inst (SB16 & OPL3 Audio Synthesis) | 45.158 MHz | +4.623 ns | +0.117 ns | 0.000 ns | 0.000 ns |
+| pll_audio (I2S / SPDIF Audio Out) | 24.576 MHz | +11.563 ns | +0.121 ns | 0.000 ns | 0.000 ns |
+| FPGA_CLK1_50 / FPGA_CLK2_50 | 50.000 MHz | +5.142 ns | +0.140 ns | 0.000 ns | 0.000 ns |
+| Design-Wide Worst-Case | — | +0.078 ns | +0.100 ns | 0.000 ns | 0.000 ns |
 
 ### Building from Source
 
